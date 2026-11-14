@@ -68,6 +68,12 @@ añadida antes de volver a convertir.
 La entrada son capturas de vistas (hasta 4, reducidas a 2048 px de lado) y el prompt libre del
 usuario, que se envía tal cual; la frase de fidelidad es opcional y visible.
 
+Con varias vistas elegidas, por defecto se genera **una imagen por vista** con el mismo prompt:
+una solicitud por vista, en serie, cada una guardada junto a la captura de su vista (la leyenda de
+capas se ajusta a cada una). Si se desmarca «Una imagen por vista», todas las capturas van como
+referencias de una sola imagen, que encuadra la primera. Si una solicitud de la tanda falla, las ya
+generadas quedan guardadas y reintentar pide solo las que faltan.
+
 ### Configuración del servidor
 
 ```bash
