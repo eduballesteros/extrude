@@ -219,3 +219,50 @@ def test_triangular_3dface_still_drops_the_repeated_corner(tmp_path: Path) -> No
     (face,) = [f for f in read_dxf(path).features if isinstance(f, MeshFeature)]
     assert len(face.vertices) == 3
     assert face.faces == ((0, 1, 2),)
+
+
+def test_hatch_spline_edge_with_weights_inside_the_knots_is_kept(tmp_path: Path) -> None:
+    """LibreDWG escribe los pesos de una arista spline racional tras sus nudos.
+
+    Sin reparar, la auditoría de ezdxf ve un vector de nudos inválido y borra el HATCH entero
+    (en un plano real se perdían 30 de los 70 sombreados de una capa de caminos).
+    """
+    doc = ezdxf.new("R2018")
+    hatch = doc.modelspace().add_hatch(dxfattribs={"layer": "CAMINOS"})
+    edges = hatch.paths.add_edge_path()
+    edges.add_line((0, 0), (10, 0))
+    spline = edges.add_spline(
+        control_points=[(10, 0), (12, 3), (8, 7), (10, 10)],
+        # 8 nudos de una cúbica con 4 puntos de control + 4 pesos colados al final
+        knot_values=[0, 0, 0, 0, 1, 1, 1, 1, 1.0, 0.98, 0.98, 1.0],
+        degree=3,
+    )
+    spline.rational = 1
+    edges.add_line((10, 10), (0, 10))
+    edges.add_line((0, 10), (0, 0))
+    path = tmp_path / "hatch_weights.dxf"
+    doc.saveas(path)
+
+    result = read_dxf(path)
+    (feature,) = [f for f in result.features if isinstance(f, HatchFeature)]
+    (loop,) = feature.loops
+    assert shoelace(loop) == pytest.approx(100.0, rel=0.1)
+    assert any("pesos mezclados" in w for w in result.warnings)
+
+
+def test_valid_hatch_spline_edge_is_left_alone(tmp_path: Path) -> None:
+    doc = ezdxf.new("R2018")
+    hatch = doc.modelspace().add_hatch()
+    edges = hatch.paths.add_edge_path()
+    edges.add_line((0, 0), (10, 0))
+    edges.add_spline(
+        control_points=[(10, 0), (12, 3), (8, 7), (10, 10)],
+        knot_values=[0, 0, 0, 0, 1, 1, 1, 1],
+        degree=3,
+    )
+    edges.add_line((10, 10), (0, 0))
+    path = tmp_path / "hatch_ok.dxf"
+    doc.saveas(path)
+    result = read_dxf(path)
+    assert len([f for f in result.features if isinstance(f, HatchFeature)]) == 1
+    assert not any("pesos mezclados" in w for w in result.warnings)

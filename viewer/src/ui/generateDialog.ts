@@ -78,6 +78,16 @@ export function openingSelection(
   return selected;
 }
 
+/**
+ * Solicitudes que se lanzan con las vistas elegidas. «Una imagen por vista» manda cada captura
+ * por separado con el mismo prompt (una imagen para cada vista); si no, todas van juntas como
+ * referencias de una sola imagen, encuadrada según la primera.
+ */
+export function generationBatches<T>(sources: readonly T[], perView: boolean): T[][] {
+  if (sources.length === 0) return [];
+  return perView ? sources.map((source) => [source]) : [[...sources]];
+}
+
 export class GenerateDialog {
   readonly element: HTMLElement;
   private readonly body = h('div', { class: 'generate-body' });
@@ -90,6 +100,8 @@ export class GenerateDialog {
   private keepGeometry = true;
   /** Añadir la leyenda de capas (qué es cada cosa en la captura, según el tipo de capa). */
   private includeLegend = true;
+  /** Con varias vistas: una imagen por vista (mismo prompt) en vez de una sola con todas. */
+  private perView = true;
   private provider = '';
   private model = '';
   private target: Target = 'hd';
@@ -108,7 +120,11 @@ export class GenerateDialog {
   private job: GenerationJob | null = null;
   private startedAt = 0;
   private ticker: ReturnType<typeof setInterval> | null = null;
-  private result: LibraryImage | null = null;
+  /** Imágenes ya generadas en esta tanda; un reintento continúa con las que faltan. */
+  private results: LibraryImage[] = [];
+  /** Solicitud en curso dentro de la tanda (0-based) y cuántas hay. */
+  private current = 0;
+  private total = 1;
 
   constructor(
     private readonly actions: LibraryActions,
@@ -182,7 +198,7 @@ export class GenerateDialog {
   private reset(): void {
     this.phase = 'edit';
     this.error = null;
-    this.result = null;
+    this.results = [];
     this.job = null;
     this.sources = [];
     this.requestId = crypto.randomUUID();
@@ -250,6 +266,7 @@ export class GenerateDialog {
   /** Cambiar lo que se enviaría invalida la revisión y crea una solicitud nueva. */
   private touched(): void {
     this.requestId = crypto.randomUUID();
+    this.results = [];
     this.error = null;
     if (this.phase === 'review') this.phase = 'edit';
   }
@@ -264,7 +281,7 @@ export class GenerateDialog {
     if (!provider.available) return `${provider.name}: ${provider.reason ?? 'no disponible'}`;
     if (!this.model.trim()) return 'Indica el modelo de generación.';
     if (!this.prompt.trim()) return 'Escribe el prompt: es la instrucción principal.';
-    if (this.composedPrompt().length > this.maxPrompt) {
+    if (this.selected.some((id) => this.composedPrompt(id).length > this.maxPrompt)) {
       return `El prompt supera ${this.maxPrompt} caracteres.`;
     }
     if (this.planError) return this.planError;
@@ -313,9 +330,9 @@ export class GenerateDialog {
     this.render();
   }
 
-  /** Leyenda de las capas visibles en la primera vista elegida (la que fija el encuadre). */
-  private legend(): string | null {
-    const view = this.views.find((v) => v.id === this.selected[0]);
+  /** Leyenda de las capas visibles en una vista (por defecto, la primera elegida). */
+  private legend(viewId = this.selected[0]): string | null {
+    const view = this.views.find((v) => v.id === viewId);
     const layers = [...this.actions.ctx.app.layers.layers.values()].map((info) => ({
       name: info.name,
       kind: info.kind,
@@ -324,8 +341,17 @@ export class GenerateDialog {
     return layerLegend(layers);
   }
 
-  private composedPrompt(): string {
-    return finalPrompt(this.prompt, this.keepGeometry, this.includeLegend ? this.legend() : null);
+  private composedPrompt(viewId = this.selected[0]): string {
+    return finalPrompt(
+      this.prompt,
+      this.keepGeometry,
+      this.includeLegend ? this.legend(viewId) : null,
+    );
+  }
+
+  /** Varias vistas elegidas y cada una genera su propia imagen. */
+  private get batched(): boolean {
+    return this.perView && this.selected.length > 1;
   }
 
   private async suggest(): Promise<void> {
@@ -354,51 +380,71 @@ export class GenerateDialog {
   private async generate(): Promise<void> {
     if (this.phase === 'running') return; // un segundo clic no lanza otra solicitud
     const provider = this.providerInfo();
-    const first = this.sources[0];
-    if (!provider || !first) return;
-    const prompt = this.composedPrompt();
+    const batches = generationBatches(this.sources, this.perView);
+    if (!provider || batches.length === 0) return;
+    if (this.results.length > batches.length) this.results = [];
     this.phase = 'running';
     this.error = null;
     this.job = null;
+    this.total = batches.length;
+    this.current = this.results.length;
     this.abort = new AbortController();
     this.startedAt = Date.now();
     this.ticker = setInterval(() => this.renderProgress(), 1000);
     this.render();
     try {
-      const { job, blob } = await this.client.generate(
-        {
-          provider: this.provider,
-          model: this.model.trim(),
-          prompt,
-          target: this.target,
-          images: this.sources.map((source) => ({ data: source.sent.data })),
-          requestId: this.requestId,
-        },
-        {
-          signal: this.abort.signal,
-          onJob: (current) => {
-            this.job = current;
-            this.renderProgress();
+      // En serie, una solicitud por tanda; las imágenes ya guardadas no se vuelven a pedir
+      for (let index = this.results.length; index < batches.length; index++) {
+        const group = batches[index]!;
+        const lead = group[0]!;
+        const prompt = this.composedPrompt(lead.view.id);
+        this.current = index;
+        this.job = null;
+        this.renderProgress();
+        const { job, blob } = await this.client.generate(
+          {
+            provider: this.provider,
+            model: this.model.trim(),
+            prompt,
+            target: this.target,
+            images: group.map((source) => ({ data: source.sent.data })),
+            requestId: batches.length > 1 ? `${this.requestId}-${index + 1}` : this.requestId,
           },
-        },
-      );
-      this.result = await this.actions.ctx.captures.storeGenerated({
-        view: first.view,
-        blob,
-        job,
-        prompt,
-        providerName: provider.name,
-        sources: this.sources.map((source) => source.capture),
-      });
+          {
+            signal: this.abort.signal,
+            onJob: (current) => {
+              this.job = current;
+              this.renderProgress();
+            },
+          },
+        );
+        this.results.push(
+          await this.actions.ctx.captures.storeGenerated({
+            view: lead.view,
+            blob,
+            job,
+            prompt,
+            providerName: provider.name,
+            sources: group.map((source) => source.capture),
+          }),
+        );
+      }
       this.phase = 'done';
       this.requestId = crypto.randomUUID();
+      const only = this.results.length === 1 ? this.results[0] : null;
       this.actions.ctx.app.notify(
-        `Imagen ${this.result.width}×${this.result.height} guardada en la biblioteca.`,
+        only
+          ? `Imagen ${only.width}×${only.height} guardada en la biblioteca.`
+          : `${this.results.length} imágenes guardadas en la biblioteca.`,
         'success',
       );
     } catch (error) {
       this.phase = 'review';
-      this.error = message(error);
+      const saved = this.results.length;
+      this.error =
+        this.total > 1 && saved > 0
+          ? `${message(error)} Se guardaron ${saved} de ${this.total}; reintentar genera solo las que faltan.`
+          : message(error);
       // Respuesta definitiva del servidor (fallo, cancelación, rechazo): reintentar es una
       // solicitud nueva. Un corte de red conserva el identificador: no se duplica la llamada.
       if (!(error instanceof GenerationError) || error.definitive) {
@@ -681,13 +727,37 @@ export class GenerateDialog {
       );
     }
     const plan = this.plan();
+    let modeBox: HTMLElement | null = null;
+    if (this.selected.length > 1) {
+      const perView = h('input', { type: 'checkbox', checked: this.perView });
+      perView.addEventListener('change', () => {
+        this.perView = perView.checked;
+        this.touched();
+        this.render();
+      });
+      modeBox = h(
+        'label',
+        { class: 'generate-check' },
+        perView,
+        h('span', {
+          textContent: `Una imagen por vista: ${this.selected.length} generaciones con el mismo prompt (cada una puede tener coste).`,
+        }),
+      );
+    }
 
     this.body.replaceChildren(
       this.step(
         '1',
         `Vistas de origen (hasta ${max})`,
         viewList,
-        this.note('La primera vista elegida fija la proporción y agrupa el resultado.'),
+        modeBox,
+        this.note(
+          this.batched
+            ? 'Cada vista se envía por separado y genera su propia imagen, con su proporción.'
+            : this.selected.length > 1
+              ? 'Todas las vistas van juntas como referencias de UNA sola imagen; la primera fija la proporción y agrupa el resultado.'
+              : 'La vista elegida fija la proporción y agrupa el resultado.',
+        ),
       ),
       this.step(
         '2',
@@ -772,6 +842,7 @@ export class GenerateDialog {
   }
 
   private renderReview(): void {
+    const batched = this.perView && this.sources.length > 1;
     const provider = this.providerInfo();
     const plan = this.plan();
     const images = h('div', { class: 'generate-sent' });
@@ -807,14 +878,29 @@ export class GenerateDialog {
               : '—',
           }),
           h('dt', { textContent: 'Imágenes' }),
-          h('dd', { textContent: `${this.sources.length} captura(s) del visor` }),
+          h('dd', {
+            textContent: batched
+              ? `${this.sources.length} capturas · ${this.sources.length} generaciones, una por vista`
+              : `${this.sources.length} captura(s) del visor · 1 generación`,
+          }),
         ),
         images,
-        h('strong', { class: 'generate-label', textContent: 'Prompt exacto' }),
+        h('strong', {
+          class: 'generate-label',
+          textContent: batched ? 'Prompt exacto (primera vista)' : 'Prompt exacto',
+        }),
         h('pre', {
           class: 'generate-final',
-          textContent: this.composedPrompt(),
+          textContent: this.composedPrompt(this.sources[0]?.view.id),
         }),
+        batched && this.includeLegend
+          ? this.note('En cada vista, la leyenda de capas se ajusta a las capas visibles en ella.')
+          : null,
+        batched && this.results.length > 0
+          ? this.note(
+              `Ya hay ${this.results.length} de ${this.sources.length} guardadas: se generan solo las restantes.`,
+            )
+          : null,
         plan ? this.note(plan.note, plan.native ? '' : 'is-warning') : null,
         this.note(
           provider?.simulated
@@ -884,11 +970,16 @@ export class GenerateDialog {
         : this.job
           ? 'En cola en el servidor'
           : 'Enviando capturas y prompt';
-    label.textContent = `${state} · ${seconds} s`;
+    const step = this.total > 1 ? `Imagen ${this.current + 1} de ${this.total} · ` : '';
+    label.textContent = `${step}${state} · ${seconds} s`;
   }
 
   private renderDone(): void {
-    const image = this.result;
+    if (this.results.length > 1) {
+      this.renderDoneMany();
+      return;
+    }
+    const image = this.results[0];
     if (!image) return;
     const smaller = image.matchesRequest === false;
     this.body.replaceChildren(
@@ -934,6 +1025,72 @@ export class GenerateDialog {
         icon: 'download',
         variant: 'secondary',
         onClick: () => this.actions.download(image),
+      }),
+      button({
+        label: 'Generar otra',
+        variant: 'primary',
+        onClick: () => {
+          this.reset();
+          this.render();
+        },
+      }),
+    );
+  }
+
+  /** Una imagen por vista: cada resultado con su vista, para comparar o descargar por separado. */
+  private renderDoneMany(): void {
+    const grid = h('div', { class: 'generate-sent generate-results' });
+    for (const image of this.results) {
+      grid.append(
+        h(
+          'figure',
+          {},
+          h('img', { src: image.thumbnail, alt: `Resultado de ${image.viewName}` }),
+          h('figcaption', {
+            class: 'mono',
+            textContent: `${image.viewName} · ${image.width}×${image.height}${
+              image.matchesRequest === false ? ' (menos de lo pedido)' : ''
+            }`,
+          }),
+          h(
+            'div',
+            { class: 'mat-row-actions' },
+            button({
+              label: 'Comparar',
+              icon: 'copy',
+              variant: 'ghost',
+              size: 'sm',
+              onClick: () => this.actions.compare(image),
+            }),
+            button({
+              label: 'Descargar',
+              icon: 'download',
+              variant: 'ghost',
+              size: 'sm',
+              onClick: () => this.actions.download(image),
+            }),
+          ),
+        ),
+      );
+    }
+    this.body.replaceChildren(
+      h(
+        'div',
+        { class: 'generate-result' },
+        grid,
+        this.results.some((image) => image.simulated)
+          ? this.note(
+              'Imágenes de prueba del proveedor simulado: no las generó ninguna IA.',
+              'is-warning',
+            )
+          : null,
+        this.info ? this.note(this.info.fidelityNote) : null,
+      ),
+    );
+    this.footer.replaceChildren(
+      h('span', {
+        class: 'generate-status',
+        textContent: `${this.results.length} imágenes guardadas, cada una junto a la captura de su vista.`,
       }),
       button({
         label: 'Generar otra',
