@@ -25,7 +25,7 @@ describe('teselas', () => {
     vi.stubGlobal('fetch', fetchMock);
     const result = await client.convert(new File(['x'], 'plano 1.dxf'), null, { tiles: 500 });
     expect(fetchMock.mock.calls[0]![0]).toBe(
-      'http://127.0.0.1:8765/api/convert?name=plano%201.dxf&tiles=500&async=1',
+      'http://127.0.0.1:8765/api/convert?name=plano%201.dxf&tiles=500&compress=meshopt&async=1',
     );
     expect(convertedModel(result)).toEqual({ kind: 'tiles', url: '/api/jobs/abc/manifest.json' });
     expect(convertedModel({ ...result, files: { ...files, glb: '/m.glb' } })).toEqual({
@@ -67,7 +67,9 @@ describe('ConversionClient', () => {
     const file = new File(['0\nEOF\n'], 'Manzana Ñ.dxf');
     await client.convert(file, 'layers:\n  - match: "EDIFICACIÓN"\n    kind: building\n');
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('http://127.0.0.1:8765/api/convert?name=Manzana%20%C3%91.dxf&async=1');
+    expect(url).toBe(
+      'http://127.0.0.1:8765/api/convert?name=Manzana%20%C3%91.dxf&compress=meshopt&async=1',
+    );
     expect(init.body).toBe(file);
     const header = (init.headers as Record<string, string>)[CONFIG_HEADER]!;
     const decoded = new TextDecoder().decode(Uint8Array.from(atob(header), (c) => c.charCodeAt(0)));
