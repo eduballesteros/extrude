@@ -327,7 +327,7 @@ export class ConversionClient {
     }
     // async=1: el servidor responde 202 al instante y se sondea el estado por fases. Un
     // servidor anterior ignora el parámetro y responde 200 con el resultado (también vale).
-    query += '&async=1';
+    query += '&compress=meshopt&async=1';
     options.onProgress?.('upload', null);
     const { response, payload: raw } = await this.request(
       `/api/convert?${query}`,

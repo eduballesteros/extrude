@@ -88,8 +88,10 @@ export class ExtraLights {
     dom: HTMLElement,
     orbit: OrbitControls,
     private readonly onMoved: (id: string, position: Vec3) => void,
+    private readonly onChanged: () => void = () => {},
   ) {
     this.gizmo = new TransformControls(camera, dom);
+    this.gizmo.addEventListener('change', () => this.onChanged());
     this.gizmo.addEventListener('dragging-changed', (event) => {
       orbit.enabled = !(event as unknown as { value: boolean }).value;
     });
@@ -110,6 +112,7 @@ export class ExtraLights {
   }
 
   sync(states: LightState[]): void {
+    this.onChanged();
     this.states = states;
     const ids = new Set(states.map((s) => s.id));
     for (const [id, entry] of this.entries) {
@@ -142,6 +145,7 @@ export class ExtraLights {
   }
 
   select(id: string | null): void {
+    this.onChanged();
     this.selectedId = id;
     const entry = id ? this.entries.get(id) : undefined;
     if (entry) this.gizmo.attach(entry.light);
