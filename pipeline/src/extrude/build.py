@@ -16,7 +16,14 @@ from numpy.typing import NDArray
 from shapely.geometry import Polygon
 
 from extrude.catalog import assign_ids
-from extrude.config import EXTRUDED_KINDS, Config, HeightSource, Kind, LayerRule
+from extrude.config import (
+    EDGE_STRIPS_MIN_DANGLING,
+    EXTRUDED_KINDS,
+    Config,
+    HeightSource,
+    Kind,
+    LayerRule,
+)
 from extrude.extrusion import MeshData, as_ground, drop_degenerate, extrude
 from extrude.heights import (
     NO_ELEVATION_EPS_M,
@@ -280,6 +287,17 @@ def _extrude_layer(
         or rule.height_from is HeightSource.ELEVATION
         or z_as_base,
     )
+    if _wants_edge_strips(rule, topo, hatches):
+        strips, strip_topo = build_footprints(
+            polylines,
+            hatches,
+            scale=scale,
+            tolerance=config.tolerance,
+            edge_strip_width=rule.edge_strip_max_width,
+        )
+        # Sin ningún par de bordes paralelos, la lectura normal es la mejor disponible
+        if strip_topo.edge_strips or rule.edge_strips:
+            footprints, topo = strips, strip_topo
     stats.topology.add(topo)
     neighbors = Neighbors(footprints) if rule.height_from is not None else None
     for footprint in footprints:
@@ -739,6 +757,22 @@ def _at_elevation(instance: InsertRef | None, z: float) -> InsertRef | None:
 def _add(geometry: LayerGeometry, obj: SceneObject) -> None:
     geometry.objects.append(obj)
     geometry.stats.triangles += obj.mesh.triangle_count
+
+
+def _wants_edge_strips(
+    rule: LayerRule, topo: TopologyStats, hatches: Sequence[HatchFeature]
+) -> bool:
+    """¿Las líneas de la capa son bordes de caminos y no contornos? `edge_strips` lo fija; sin
+    fijar, se decide por la evidencia: viales sin sombreados cuyas líneas casi nunca cierran.
+    Poligonizar esa red rellena las manzanas entre caminos en vez de los caminos."""
+    if rule.edge_strips is not None:
+        return rule.edge_strips
+    return (
+        rule.kind is Kind.ROAD
+        and not hatches
+        and topo.dangling_segments >= EDGE_STRIPS_MIN_DANGLING
+        and topo.dangling_segments > 2 * topo.loops_from_segments
+    )
 
 
 def _common_insert(sources: Sequence[Provenance]) -> InsertRef | None:

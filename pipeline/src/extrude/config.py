@@ -37,6 +37,12 @@ DEFAULT_TOLERANCE_M = 0.01
 # Textos de altura con el punto de inserción justo fuera de la fachada (ver heights.TextIndex.near)
 DEFAULT_TEXT_TOLERANCE_M = 1.0
 DEFAULT_INSTANCING_MIN = 10
+# Caminos dibujados solo con sus bordes: separación máxima entre los dos bordes de un camino.
+# Las conexiones anchas entre paseos llegan a ~30 m; las manzanas que separan, más.
+DEFAULT_EDGE_STRIP_WIDTH_M = 35.0
+# Detección automática (edge_strips sin fijar): capa de viales sin HATCH con al menos tantos
+# tramos sin cerrar, y más del doble que los contornos que sí se forman
+EDGE_STRIPS_MIN_DANGLING = 20
 HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
@@ -126,6 +132,10 @@ class LayerRule(_Strict):
     base_auto: bool = False
     terrain_support: Literal["foundation", "minimum"] = "foundation"
     detect_holes: bool = True
+    # Líneas que son los bordes de los caminos, no contornos cerrados: rellenar la franja entre
+    # bordes paralelos. None = automático (capas road sin HATCH cuyas líneas no cierran).
+    edge_strips: bool | None = None
+    edge_strip_max_width: Positive = DEFAULT_EDGE_STRIP_WIDTH_M
     bottom_cap: bool = False
     material: Material | None = None
     visible: bool = True
