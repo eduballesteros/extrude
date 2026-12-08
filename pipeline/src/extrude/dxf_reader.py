@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from pathlib import Path
 from typing import cast
 
@@ -188,7 +189,7 @@ def _repair_hatch_spline_edges(doc: Drawing) -> int:
                 if count == 0 or len(knots) != count + order + count:
                     continue
                 head = knots[: count + order]
-                if any(b < a for a, b in zip(head, head[1:], strict=False)):
+                if any(b < a for a, b in pairwise(head)):
                     continue  # no es ese patrón: que decida la auditoría
                 edge.knot_values = head
                 edge.weights = knots[count + order :]
