@@ -89,7 +89,7 @@ export class ObjectHighlight {
   readonly group = new Group();
   private readonly color = new Color('#f59e0b');
 
-  constructor() {
+  constructor(private readonly onChanged: () => void = () => {}) {
     this.group.name = 'extrude-highlight';
     this.group.renderOrder = 999;
   }
@@ -112,6 +112,7 @@ export class ObjectHighlight {
   }
 
   clear(): void {
+    this.onChanged();
     for (const child of [...this.group.children]) {
       const helper = child as Box3Helper;
       helper.geometry.dispose();

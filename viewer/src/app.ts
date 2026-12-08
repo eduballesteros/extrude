@@ -12,6 +12,8 @@ import {
   WebGLRenderer,
 } from 'three';
 import { disposeObject } from './scene/dispose';
+import { prepareSpatialIndex } from './scene/spatialIndex';
+import { RenderDemand } from './scene/renderDemand';
 import { loadHdri } from './scene/environment';
 import { misplacedLayers, misplacedMessage } from './scene/groundCheck';
 import { MeasureTool } from './scene/measure';
@@ -106,7 +108,7 @@ export class App {
   /** Objeto pulsado en la vista 3D (ID persistente), para el panel de materiales. */
   selectedObjectId: string | null = null;
   /** Cajas de los objetos afectados por una propuesta de materiales (no cambia el modelo). */
-  readonly highlight = new ObjectHighlight();
+  readonly highlight = new ObjectHighlight(() => this.demand.invalidate());
   /** Capa seleccionada en el panel de capas: sus elementos se tiñen en el modelo. */
   selectedLayer: string | null = null;
   private readonly layerHighlight = new LayerHighlight();
@@ -125,6 +127,7 @@ export class App {
   private pointerDown = new Vector2();
   private lastFrame = performance.now();
   private shadowsDirty = true;
+  private readonly demand = new RenderDemand();
 
   constructor(private readonly container: HTMLElement) {
     // Profundidad logarítmica: terrenos de varios km con capas a pocos cm del suelo (vegetación,
@@ -134,7 +137,8 @@ export class App {
       preserveDrawingBuffer: false,
       logarithmicDepthBuffer: true,
     });
-    this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.outputColorSpace = SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
 
@@ -153,6 +157,7 @@ export class App {
       this.renderer.domElement,
       this.nav.orbit,
       (id, position) => this.moveLight(id, position),
+      () => this.demand.invalidate(),
     );
     this.stats = new StatsOverlay(this.renderer);
     this.info = new InfoPanel((point) => this.nav.focus(point));
@@ -187,6 +192,7 @@ export class App {
   }
 
   private emit(event: keyof App['listeners']): void {
+    this.demand.invalidate();
     for (const listener of this.listeners[event]) listener();
   }
 
@@ -232,6 +238,7 @@ export class App {
 
   /** Resalta objetos por ID persistente; devuelve cuántos hay en el modelo. */
   highlightObjects(ids: Iterable<string>): number {
+    this.demand.invalidate();
     return this.highlight.show(this.model?.root ?? null, ids);
   }
 
@@ -275,10 +282,14 @@ export class App {
    * capturas). Devuelve la función que las restaura.
    */
   hideHelpers(): () => void {
+    this.demand.invalidate();
     const groups = [this.measure.group, this.layerHighlight.group, this.highlight.group];
     const previous = groups.map((group) => group.visible);
     for (const group of groups) group.visible = false;
-    return () => groups.forEach((group, i) => (group.visible = previous[i]!));
+    return () => {
+      groups.forEach((group, i) => (group.visible = previous[i]!));
+      this.demand.invalidate();
+    };
   }
 
   /** Reproduce o pausa la animación del día (y avisa a la interfaz). */
@@ -346,6 +357,7 @@ export class App {
     const previousGround = this.state.ground.enabled;
     this.releaseModel();
     this.model = model;
+    prepareSpatialIndex(model.root);
     model.root.traverse((o: Object3D) => {
       const mesh = o as Mesh;
       if (mesh.isMesh) {
@@ -408,37 +420,49 @@ export class App {
   }
 
   applyGround(): void {
+    this.demand.invalidate();
+    this.shadowsDirty = true;
     this.ground.apply(this.state.ground);
   }
 
   applySun(): void {
+    this.demand.invalidate();
     this.lighting.applySun(this.state.sun);
     this.shadowsDirty = true;
   }
 
   applyAmbient(): void {
+    this.demand.invalidate();
     this.lighting.applyAmbient(this.state.ambient);
   }
 
   applyShadows(): void {
+    this.demand.invalidate();
     this.lighting.applyShadows(this.state.shadows);
     this.shadowsDirty = true;
   }
 
   applyToneMapping(): void {
+    this.demand.invalidate();
     this.lighting.applyToneMapping(this.state.tonemapping);
   }
 
   applyLayers(): void {
+    this.demand.invalidate();
+    this.pointerDirty = true;
+    this.shadowsDirty = true;
     this.layers.apply(this.state.layers);
     this.syncLayerHighlight();
   }
 
   applyLights(): void {
+    this.demand.invalidate();
+    this.shadowsDirty = true;
     this.lights.sync(this.state.lights);
   }
 
   applyCamera(): void {
+    this.demand.invalidate();
     this.nav.setType(this.state.camera.type);
     this.nav.setFov(this.state.camera.fovDeg);
   }
@@ -468,6 +492,8 @@ export class App {
   }
 
   private moveLight(id: string, position: Vec3): void {
+    this.demand.invalidate();
+    this.shadowsDirty = true;
     const light = this.state.lights.find((l) => l.id === id);
     if (light) light.position = position;
   }
@@ -483,6 +509,7 @@ export class App {
       const rect = dom.getBoundingClientRect();
       this.pointer = { x: e.clientX - rect.left, y: e.clientY - rect.top };
       this.pointerDirty = true;
+      if (this.measure.active) this.demand.invalidate();
     });
     dom.addEventListener('pointerleave', () => {
       this.pointer = null;
@@ -577,6 +604,7 @@ export class App {
   // --- Bucle ----------------------------------------------------------------
 
   private resize(): void {
+    this.demand.invalidate();
     const { clientWidth: w, clientHeight: h } = this.container;
     this.renderer.setSize(w, h);
     this.nav.resize(w, h);
@@ -591,12 +619,15 @@ export class App {
       this.emit('state');
     }
     this.nav.update(dt);
+    if (this.lighting.update(now)) this.demand.invalidate();
+    if (!this.demand.consume(this.nav.camera)) return;
+    if (this.demand.cameraChanged) this.pointerDirty = true;
     const viewFit = this.state.shadows.fit !== 'scene';
-    if (this.shadowsDirty || viewFit) {
+    if (this.shadowsDirty || (viewFit && this.demand.cameraChanged)) {
       this.lighting.fitShadows(this.state.shadows, this.nav.orbit.target, this.nav.distance);
+      this.renderer.shadowMap.needsUpdate = true;
       this.shadowsDirty = false;
     }
-    this.lighting.update(now);
     this.lights.update();
     const { clientWidth: w, clientHeight: h } = this.container;
     this.measure.update(this.nav.camera, w, h);
@@ -632,6 +663,7 @@ export class App {
 
   /** Ajusta sombras y entorno antes de un render fuera del bucle (PNG). */
   prepareFrame(): void {
+    this.renderer.shadowMap.needsUpdate = true;
     this.lighting.fitShadows(this.state.shadows, this.nav.orbit.target, this.nav.distance);
     this.lighting.update(Number.POSITIVE_INFINITY);
   }

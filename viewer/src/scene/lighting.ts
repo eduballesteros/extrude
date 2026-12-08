@@ -191,14 +191,15 @@ export class SceneLighting {
   }
 
   /** Llamar por fotograma: regenera el entorno del cielo si cambió el sol. */
-  update(now: number): void {
-    if (!this.skyDirty || this.background !== 'sky') return;
-    if (now - this.lastSkyUpdate < SKY_ENV_INTERVAL_MS) return;
+  update(now: number): boolean {
+    if (!this.skyDirty || this.background !== 'sky') return false;
+    if (now - this.lastSkyUpdate < SKY_ENV_INTERVAL_MS) return false;
     this.skyDirty = false;
     this.lastSkyUpdate = now;
     const previous = this.skyEnv;
     this.skyEnv = this.pmrem.fromScene(this.envScene, 0, 0.1, 100);
     this.scene.environment = this.skyEnv.texture;
     previous?.dispose();
+    return true;
   }
 }

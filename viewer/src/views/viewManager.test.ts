@@ -6,6 +6,15 @@ import { ViewManager } from './viewManager';
 import { createView, type SceneView, toViewsFile } from './viewState';
 
 vi.mock('./storage', () => ({ loadViews: vi.fn(), saveViews: vi.fn() }));
+// Estas pruebas aíslan el almacenamiento; los candados entre ventanas tienen su propia batería.
+vi.mock('./projectLock', () => ({
+  ProjectLock: class {
+    claim(): Promise<boolean> {
+      return Promise.resolve(true);
+    }
+    release(): void {}
+  },
+}));
 
 const load = vi.mocked(loadViews);
 const save = vi.mocked(saveViews);

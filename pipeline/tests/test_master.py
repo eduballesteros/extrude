@@ -13,8 +13,10 @@ from ai_fixtures import write_model
 from ai_helpers import FakeProvider, ask, op, plan, refs, service, targets
 
 from extrude.ai_planner import load_project, model_objects
+from extrude.gltf_export import decode_glb
 from extrude.master import MASTER_GLB, export_compressed, is_compressed
-from extrude.materials_service import step
+from extrude.material_library import LIBRARY_VERSION
+from extrude.materials_service import apply_plan, step
 from extrude.node_tools import Compression, tools_dir, validate
 from extrude.project_edit import ApplyRequest, apply_edit
 from extrude.project_state import ProjectState
@@ -97,6 +99,50 @@ def test_uploaded_compressed_glb_without_project_gets_a_master(tmp_path: Path) -
     assert (job / "out" / MASTER_GLB).is_file()
     assert project.state.head.base == MASTER_GLB
     assert {o.label for o in project.objects} >= {"E-001", "DOBLE #1.1"}
+
+
+def test_meshopt_permite_materializar_y_deshacer_sin_perder_ids(tmp_path: Path) -> None:
+    out = write_model(tmp_path / "out", doubles=True, compression=Compression.MESHOPT)
+    project = load_project(out)
+    original = (out / "model.glb").read_bytes()
+    ids = {o.id for o in project.objects}
+    selected = next(o.id for o in project.objects if o.label == "E-001")
+    body = json.dumps(
+        {
+            "schemaVersion": 1,
+            "projectId": "prueba",
+            "materialRevision": "mat-001",
+            "geometryRevision": project.geometry_revision,
+            "catalogVersion": LIBRARY_VERSION,
+            "assignments": [
+                {
+                    "objectIds": [selected],
+                    "surface": "facade_exterior",
+                    "materialId": "brick_light",
+                    "materialVersion": "1",
+                    "origin": "manual",
+                }
+            ],
+        }
+    ).encode()
+    apply_plan(out, body, preview=True)
+    assert load_project(out).state.current == "rev-000"
+    apply_plan(out, body, preview=False)
+    current = out / "model.current.glb"
+    assert not is_compressed(current)
+    assert {o.id for o in load_project(out).objects} == ids
+    doc, _ = decode_glb(current.read_bytes())
+    assert all(
+        {"_OBJECT_ID", "_SURFACE", "TEXCOORD_0"} <= p["attributes"].keys()
+        for mesh in doc["meshes"]
+        for p in mesh["primitives"]
+    )
+    assert (out / "model.glb").read_bytes() == original
+    (report,) = validate([current])
+    assert report["errors"] == 0
+    step(out, "prueba", forward=False)
+    assert load_project(out).state.current == "rev-000"
+    assert {o.id for o in load_project(out).objects} == ids
 
 
 def tiles_of(out: Path) -> dict[str, dict[str, Any]]:

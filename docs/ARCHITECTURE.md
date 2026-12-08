@@ -64,6 +64,9 @@ cotas válidas dependen de la configuración de cada proyecto.
   (handle, bloque, matriz). Una copia se instancia solo si, llevada a coordenadas del bloque, su
   geometría coincide con el prototipo; si no, se fusiona. Así nunca se instancia algo que depende
   del INSERT (alturas por atributo, contornos fusionados).
+- **Planos pesados**: la vegetación drapeada simplifica su contorno antes de cortarlo con el
+  TIN. El visor pide meshopt, consulta una jerarquía de cajas para picking y medida, y dibuja
+  solo si cambia la escena. Decisiones, límites y mediciones en [RENDIMIENTO.md](RENDIMIENTO.md).
 - **Identidad y superficies** (`catalog.py`, `surfaces.py`): cada triángulo lleva su superficie
   semántica desde que se crea (cubierta, fachada exterior/patio, zócalo, suelo…), sin deducirla
   luego por la normal. El zócalo se separa de la fachada en la cota de planta con dos quads

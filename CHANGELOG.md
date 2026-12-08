@@ -2,7 +2,11 @@
 
 ## Sin publicar
 
-_Nada todavía._
+- Las copas drapeadas simplifican su contorno conservando el apoyo exacto en el TIN, sus IDs
+  y la edición. Las copias ya instanciadas conservan su geometría.
+- Generar desde el visor pide meshopt y conserva un maestro sin comprimir para editar.
+- El visor omite dibujos en reposo, reutiliza sombras, limita el pixel ratio a 2 y acelera
+  selección y medida con una jerarquía de cajas. Mediciones: [docs/RENDIMIENTO.md](docs/RENDIMIENTO.md).
 
 ## 1.0.1 — 2026-11-14
 
