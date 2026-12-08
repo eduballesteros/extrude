@@ -46,6 +46,8 @@ from extrude.topology import TopologyStats, build_footprints
 HIGH_FOUNDATION_M = 3.0
 # Desnivel mínimo de las muestras para que un terreno aporte topografía (no un plano a cota 0)
 MIN_TERRAIN_RELIEF_M = 1e-6
+# Error horizontal máximo de las copas; el drapeado conserva las cotas exactas del TIN.
+CANOPY_TOLERANCE_M = 0.6
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,6 +283,7 @@ def _extrude_layer(
     stats.topology.add(topo)
     neighbors = Neighbors(footprints) if rule.height_from is not None else None
     for footprint in footprints:
+        polygon = footprint.polygon
         instance = _common_insert(footprint.sources)
         source_insert = instance
         has_z = abs(footprint.elevation) > NO_ELEVATION_EPS_M
@@ -355,13 +358,17 @@ def _extrude_layer(
             )
             instance = None  # cada zócalo sigue su terreno; no comparte prototipo
         elif ground and draped:
-            raw = ground.drape(footprint.polygon, rule.base_elevation, resolved.height)
+            if rule.kind is Kind.VEGETATION and ground.covers(polygon):
+                # Las copas pequeñas mantienen detalle: 5 % de la raíz del área, hasta 60 cm.
+                tolerance = min(CANOPY_TOLERANCE_M, polygon.area**0.5 * 0.05)
+                polygon = polygon.simplify(tolerance, preserve_topology=True)
+            raw = ground.drape(polygon, rule.base_elevation, resolved.height)
             instance = None  # cada copia sigue su trozo de terreno: ya no es la misma forma
         else:
             if ground:
                 base += low
                 instance = _at_elevation(instance, base / scale)
-            raw = extrude(footprint.polygon, base, resolved.height, bottom=rule.bottom_cap)
+            raw = extrude(polygon, base, resolved.height, bottom=rule.bottom_cap)
         if rule.kind is not Kind.BUILDING:
             raw = as_ground(raw)
         mesh, degenerate = drop_degenerate(raw)
@@ -377,7 +384,7 @@ def _extrude_layer(
                 resolved.height,
                 resolved.origin,
                 instance=instance,
-                footprint=footprint.polygon,
+                footprint=polygon,
                 draped=draped,
                 source_elevation=footprint.elevation,
                 floor_elevation=floor,
