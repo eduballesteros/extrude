@@ -59,6 +59,9 @@ def build_report(result: ConvertResult, source: Path, options: ConvertOptions) -
             "lines": len(geometry.lines),
             "triangles": stats.triangles,
             "topology": vars(stats.topology).copy(),
+            "edge_strip_max_width": (
+                geometry.rule.edge_strip_max_width if stats.topology.edge_strips else None
+            ),
             "heights": {str(k): v for k, v in stats.heights.items()},
             "ambiguous_heights": stats.ambiguous_heights,
             "nearby_text_heights": stats.nearby_text_heights,
@@ -229,6 +232,15 @@ def _warnings(result: ConvertResult, layers: dict[str, dict[str, Any]]) -> list[
             "Ejecuta AUDIT/RECOVER en el DWG."
         )
     for name, info in layers.items():
+        strips = (info.get("topology") or {}).get("edge_strips", 0)
+        if strips:
+            warnings.append(
+                f"Capa {name}: los caminos están dibujados solo con sus bordes. Se han rellenado "
+                f"{strips} franjas entre bordes paralelos (hasta "
+                f"{info['edge_strip_max_width']:g} m de ancho). Las líneas sueltas sin pareja "
+                "no generan superficie. Si la capa no es así, pon edge_strips: false en su "
+                "regla; para caminos más anchos, sube edge_strip_max_width."
+            )
         if info.get("dropped_without_height"):
             warnings.append(
                 f"Capa {name}: {info['dropped_without_height']} polígonos descartados por no "

@@ -7,6 +7,8 @@ Trabaja en metros, en el plano XY de WCS. Pasos:
   4. Huecos por contención par/impar: un anillo dentro de otro es un patio; dentro de un
      patio vuelve a ser macizo.
   5. Orientación: exterior CCW, huecos CW.
+Con `edge_strip_width`, las líneas son bordes de caminos y no contornos: se sustituyen los
+pasos 1-4 por las franjas entre bordes paralelos (`edge_strips`). Los HATCH no cambian.
 Todo lo reparado o descartado se cuenta en `TopologyStats`.
 """
 
@@ -25,6 +27,7 @@ from shapely.geometry.base import BaseGeometry
 from shapely.geometry.polygon import orient
 from shapely.ops import polygonize_full, unary_union
 
+from extrude.edge_strips import strips_from_edges
 from extrude.model import HatchFeature, PolylineFeature, Provenance
 
 MIN_RING_POINTS = 3
@@ -46,6 +49,7 @@ class TopologyStats:
     repaired: int = 0
     degenerate_dropped: int = 0
     holes: int = 0
+    edge_strips: int = 0  # franjas rellenadas entre bordes paralelos (caminos sin contorno)
 
     def add(self, other: TopologyStats) -> None:
         for f in fields(self):
@@ -67,8 +71,14 @@ def build_footprints(
     tolerance: float,
     detect_holes: bool = True,
     separate_elevations: bool = False,
+    edge_strip_width: float | None = None,
 ) -> tuple[list[Footprint], TopologyStats]:
     stats = TopologyStats()
+    if edge_strip_width is not None:
+        # Los dos bordes de un camino pueden tener cotas distintas: no se separan por niveles
+        footprints = _edge_strip_footprints(polylines, scale, edge_strip_width, stats)
+        footprints.extend(_hatch_footprints(hatches, footprints, scale, tolerance, stats))
+        return footprints, stats
     if separate_elevations:
         # La topología XY solo es comparable dentro de una misma cota cuando Z determina
         # la base o altura del volumen. Separar ANTES de poligonizar también evita fusionar
@@ -113,8 +123,21 @@ def build_footprints(
     rings = _deduplicate(rings, tolerance, stats)
 
     footprints = _assemble(rings, stats) if detect_holes else [_solid(r) for r in rings]
+    footprints.extend(_hatch_footprints(hatches, footprints, scale, tolerance, stats))
+    return footprints, stats
+
+
+def _hatch_footprints(
+    hatches: Sequence[HatchFeature],
+    existing: Sequence[Footprint],
+    scale: float,
+    tolerance: float,
+    stats: TopologyStats,
+) -> list[Footprint]:
     # Un HATCH que rellena exactamente un contorno ya dibujado (muy habitual) no es otro sólido
-    seen = {_key(f.polygon, tolerance) for f in footprints}
+    min_area = tolerance * tolerance
+    seen = {_key(f.polygon, tolerance) for f in existing}
+    footprints: list[Footprint] = []
     for hatch in hatches:
         hatch_rings: list[_Ring] = []
         for loop in hatch.loops:
@@ -126,7 +149,37 @@ def build_footprints(
                 continue
             seen.add(key)
             footprints.append(footprint)
-    return footprints, stats
+    return footprints
+
+
+def _edge_strip_footprints(
+    polylines: Sequence[PolylineFeature],
+    scale: float,
+    max_width: float,
+    stats: TopologyStats,
+) -> list[Footprint]:
+    """Caminos dibujados con sus dos bordes: una huella por franja entre bordes paralelos."""
+    coords = []
+    for feature in polylines:
+        points = feature.points * scale
+        if feature.closed and len(points) >= 2:
+            points = np.vstack([points, points[:1]])
+        coords.append(points)
+    footprints = []
+    for strip in strips_from_edges(coords, max_width):
+        polygon = orient(strip.polygon, sign=1.0)
+        if polygon.is_empty:
+            continue
+        stats.edge_strips += 1
+        stats.holes += len(polygon.interiors)
+        footprints.append(
+            Footprint(
+                polygon,
+                _mean_elevation([coords[i] for i in strip.lines]),
+                tuple(polylines[i].source for i in strip.lines),
+            )
+        )
+    return footprints
 
 
 def _closes_within(points: NDArray[np.float64], tolerance: float) -> bool:
