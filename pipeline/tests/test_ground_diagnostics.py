@@ -64,6 +64,41 @@ def test_report_identifies_partially_buried_object_and_applied_base(
     assert any("parcialmente enterrados" in w for w in result.report["warnings"])
 
 
+def test_report_lists_object_with_partial_ground_contact(tmp_path: Path) -> None:
+    """Un sólido que solo toca la parte alta de la ladera no rompe el informe."""
+    doc = ezdxf.new()
+    doc.units = 6
+    msp = doc.modelspace()
+    for x, y in ((0, 0), (10, 0), (0, 10), (10, 10)):
+        msp.add_point((x, y, x * 2), dxfattribs={"layer": "T"})
+    outline = msp.add_lwpolyline(
+        [(0, 0), (10, 0), (10, 10), (0, 10)],
+        close=True,
+        dxfattribs={"layer": "E", "elevation": 20},
+    )
+    source = tmp_path / "gap.dxf"
+    doc.saveas(source)
+    config = parse_config(
+        {
+            "layers": [
+                {"match": "T", "kind": "terrain"},
+                {
+                    "match": "E",
+                    "kind": "building",
+                    "base_from_elevation": True,
+                    "default_height": 9,
+                },
+            ]
+        }
+    )
+    result = convert(source, ConvertOptions(config, tmp_path / "out"))
+    (detail,) = result.report["layers"]["E"]["ground_details"]
+    assert detail["category"] == "partial_gap"
+    markdown = (tmp_path / "out" / "report.md").read_text("utf-8")
+    assert outline.dxf.handle in markdown
+    assert "Contacto parcial con el terreno" in markdown
+
+
 def test_diagnostic_marks_estimated_terrain_outside_tin() -> None:
     import numpy as np
     from shapely.geometry import box

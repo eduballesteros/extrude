@@ -18,7 +18,9 @@ from typing import cast
 import numpy as np
 from ezdxf import path as ezpath
 from ezdxf import recover
+from ezdxf.audit import Auditor
 from ezdxf.document import Drawing
+from ezdxf.entities.boundary_paths import SplineEdge
 from ezdxf.entities.dxfgfx import DXFGraphic
 from ezdxf.entities.insert import Insert
 from ezdxf.entities.mesh import Mesh
@@ -115,7 +117,7 @@ def _load(source: Path) -> tuple[Drawing, list[str]]:
     if not source.is_file():
         raise InputFileError(f"No existe el archivo '{source}'.", "Comprueba la ruta.")
     try:
-        doc, auditor = recover.readfile(source)
+        doc, auditor, repaired = _recover(source)
     except DXFStructureError as exc:
         raise InputFileError(
             f"'{source.name}' no es un DXF válido o está dañado ({exc}).",
@@ -124,6 +126,12 @@ def _load(source: Path) -> tuple[Drawing, list[str]]:
     except OSError as exc:
         raise InputFileError(f"No se puede leer '{source}': {exc}.", "Revisa permisos.") from exc
     messages = []
+    if repaired:
+        messages.append(
+            f"Se corrigieron {repaired} curvas de contorno de sombreados con los pesos mezclados "
+            "en los nudos (fallo habitual al convertir DWG a DXF); sin corregir, esos "
+            "sombreados se habrían descartado."
+        )
     if auditor.has_fixes:
         messages.append(f"Se repararon {len(auditor.fixes)} problemas estructurales del DXF.")
     if auditor.has_errors:
@@ -133,6 +141,59 @@ def _load(source: Path) -> tuple[Drawing, list[str]]:
             "geometría, ejecuta AUDIT/RECOVER en AutoCAD/BricsCAD y vuelve a exportar."
         )
     return doc, messages
+
+
+def _recover(source: Path) -> tuple[Drawing, Auditor, int]:
+    """`recover.readfile` con una reparación ANTES de la auditoría, que si no borra sombreados.
+
+    Reproduce `ezdxf.recover.read` (carga tolerante + auditoría) con un paso intermedio. Si la
+    versión de ezdxf no expone esas piezas, se usa `recover.readfile` sin la reparación.
+    """
+    load = getattr(recover, "Recover", None)
+    if load is None or not hasattr(Drawing, "_load_section_dict"):
+        doc, auditor = recover.readfile(source)
+        return doc, auditor, 0
+    with source.open("rb") as stream:
+        tool = load.run(stream)
+    doc = Drawing()
+    doc._load_section_dict(tool.section_dict)
+    repaired = _repair_hatch_spline_edges(doc)
+    auditor = Auditor(doc)
+    for code, message in tool.errors:
+        auditor.add_error(code, message)
+    for code, message in tool.fixes:
+        auditor.fixed_error(code, message)
+    auditor.run()
+    return doc, auditor, repaired
+
+
+def _repair_hatch_spline_edges(doc: Drawing) -> int:
+    """Separa los pesos que algunos conversores DWG→DXF (LibreDWG) escriben tras los nudos.
+
+    En una arista spline de un contorno de HATCH, n puntos de control y grado p exigen n+p+1
+    nudos. Si hay n+p+1+n valores y ningún peso, los n últimos son los pesos de una spline
+    racional: la auditoría de ezdxf vería un vector de nudos inválido y borraría el sombreado.
+    """
+    repaired = 0
+    for entity in doc.entitydb.values():
+        if entity.dxftype() not in ("HATCH", "MPOLYGON"):
+            continue
+        for boundary in entity.paths:  # type: ignore[attr-defined]
+            for edge in getattr(boundary, "edges", ()):
+                if not isinstance(edge, SplineEdge) or len(edge.weights):
+                    continue
+                count = len(edge.control_points)
+                order = edge.degree + 1
+                knots = list(edge.knot_values)
+                if count == 0 or len(knots) != count + order + count:
+                    continue
+                head = knots[: count + order]
+                if any(b < a for a, b in zip(head, head[1:], strict=False)):
+                    continue  # no es ese patrón: que decida la auditoría
+                edge.knot_values = head
+                edge.weights = knots[count + order :]
+                repaired += 1
+    return repaired
 
 
 def _resolve_units(code: int, override: LengthUnit | None) -> tuple[LengthUnit, bool]:

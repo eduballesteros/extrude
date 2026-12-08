@@ -32,6 +32,29 @@ export interface ReviewHandlers {
   busy(): boolean;
 }
 
+/**
+ * Qué puede hacer el usuario con la capa. Si no se puede marcar, explica por qué: una capa que
+ * ya usa el apoyo automático aparece por lo que el apoyo no resuelve (huellas fuera del terreno,
+ * contacto parcial), y una casilla gris sin explicación parece un fallo.
+ */
+export function supportHint(layer: SupportLayer): string {
+  if (layer.canRepair) {
+    return layer.recommended
+      ? 'Propuesta: apoyar cada objeto en el terreno bajo su huella.'
+      : 'Base elegida de forma explícita: márcala solo si quieres apoyarla en el terreno.';
+  }
+  if (layer.baseMode !== 'auto' && layer.baseMode !== 'terrain') return layer.note;
+  const left = [
+    layer.extrapolated
+      ? `${layer.extrapolated} ${layer.extrapolated === 1 ? 'objeto sale' : 'objetos salen'} del terreno y se ${layer.extrapolated === 1 ? 'apoya' : 'apoyan'} en el punto de terreno más cercano: amplía la topografía del plano para cubrirlos`
+      : '',
+    layer.partialGap
+      ? `${layer.partialGap} con contacto parcial: la huella no toca el terreno en todo su contorno`
+      : '',
+  ].filter(Boolean);
+  return `Ya usa el apoyo automático: no hay nada que marcar.${left.length ? ` ${left.join('. ')}.` : ''}`;
+}
+
 export class ProjectReviewSection {
   readonly element = h('div', { class: 'layer-heights project-review' });
   private review: ProjectReview | null = null;
@@ -213,14 +236,10 @@ export class ProjectReviewSection {
               { class: 'review-item-text' },
               h('strong', { textContent: layer.layer }),
               h('span', { class: 'review-item-meta', textContent: this.supportLine(layer) }),
-              layer.canRepair
-                ? h('span', {
-                    class: 'review-item-meta',
-                    textContent: layer.recommended
-                      ? 'Propuesta: apoyar cada objeto en el terreno bajo su huella.'
-                      : 'Base elegida de forma explícita: márcala solo si quieres apoyarla en el terreno.',
-                  })
-                : null,
+              h('span', {
+                class: 'review-item-meta',
+                textContent: supportHint(layer),
+              }),
             ),
           ),
         ),

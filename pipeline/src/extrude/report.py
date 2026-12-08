@@ -439,6 +439,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             "buried": "Enterrado completamente",
             "intersecting": "Interseca la ladera",
             "partially_buried": "Enterrado parcialmente",
+            "partial_gap": "Contacto parcial con el terreno",
             "foundation": "Zócalo adaptado",
             "supported": "Apoyo sin incidencia de cota",
             "unverified_contact": "Contacto sin verificar",
@@ -453,7 +454,7 @@ def render_markdown(report: dict[str, Any]) -> str:
                 if d.get("insert_handle"):
                     identifiers.append(f"INSERT {d['insert_handle']} ({d.get('block', '')})")
                 lines.append(
-                    f"| {cell(name)} | {categories[d['category']]} | "
+                    f"| {cell(name)} | {categories.get(d['category'], d['category'])} | "
                     f"{cell(', '.join(identifiers))} | "
                     f"{position} | {meters(d['source_elevation_m'])} | "
                     f"{meters(d['base_m'])} / {meters(d['top_m'])} | "

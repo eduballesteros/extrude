@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { openingSelection } from './generateDialog';
+import { generationBatches, openingSelection } from './generateDialog';
 
 const views = ['vista-1', 'vista-2', 'vista-3'];
 
@@ -25,5 +25,21 @@ describe('vistas de origen al abrir «Generar con IA»', () => {
     expect(openingSelection(['borrada'], views, undefined, 'edit')).toEqual(['vista-1']);
     expect(openingSelection([], views, 'borrada', 'edit')).toEqual(['vista-1']);
     expect(openingSelection([], [], undefined, 'edit')).toEqual([]);
+  });
+});
+
+describe('solicitudes con varias vistas', () => {
+  it('una imagen por vista: cada vista va sola, con el mismo prompt', () => {
+    expect(generationBatches(['a', 'b', 'c', 'd'], true)).toEqual([['a'], ['b'], ['c'], ['d']]);
+  });
+
+  it('sin «una por vista» todas van juntas como referencias de una sola imagen', () => {
+    expect(generationBatches(['a', 'b'], false)).toEqual([['a', 'b']]);
+  });
+
+  it('una sola vista es una sola solicitud en ambos modos', () => {
+    expect(generationBatches(['a'], true)).toEqual([['a']]);
+    expect(generationBatches(['a'], false)).toEqual([['a']]);
+    expect(generationBatches([], true)).toEqual([]);
   });
 });
