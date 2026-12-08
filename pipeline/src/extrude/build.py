@@ -16,7 +16,14 @@ from numpy.typing import NDArray
 from shapely.geometry import Polygon
 
 from extrude.catalog import assign_ids
-from extrude.config import EXTRUDED_KINDS, Config, HeightSource, Kind, LayerRule
+from extrude.config import (
+    EDGE_STRIPS_MIN_DANGLING,
+    EXTRUDED_KINDS,
+    Config,
+    HeightSource,
+    Kind,
+    LayerRule,
+)
 from extrude.extrusion import MeshData, as_ground, drop_degenerate, extrude
 from extrude.heights import (
     NO_ELEVATION_EPS_M,
@@ -46,9 +53,6 @@ from extrude.topology import TopologyStats, build_footprints
 HIGH_FOUNDATION_M = 3.0
 # Desnivel mínimo de las muestras para que un terreno aporte topografía (no un plano a cota 0)
 MIN_TERRAIN_RELIEF_M = 1e-6
-# Detección automática de caminos dibujados solo con sus bordes (edge_strips sin fijar): una
-# capa de viales cuyas líneas, en su mayoría, no cierran ningún contorno
-EDGE_STRIPS_MIN_DANGLING = 20
 
 
 @dataclass(frozen=True, slots=True)
