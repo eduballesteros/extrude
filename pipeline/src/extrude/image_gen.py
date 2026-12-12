@@ -131,12 +131,122 @@ def encode_png(width: int, height: int, rgb: bytes) -> bytes:
     )
 
 
-REFERENCE_ROLES = ("view", "semantic", "style")
+def _png_chunk(kind: bytes, payload: bytes) -> bytes:
+    body = kind + payload
+    return struct.pack(">I", len(payload)) + body + struct.pack(">I", zlib.crc32(body))
+
+
+def decode_png_luma(data: bytes) -> tuple[int, int, bytes]:
+    """(ancho, alto, luminancia 0-255 por píxel) de un PNG de 8 bits no entrelazado.
+
+    Sin dependencias: basta para máscaras binarias (gris, gris+alfa, RGB, RGBA o paleta). Un
+    píxel transparente (alfa < 128) cuenta como negro: «no editar».
+    """
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("no es PNG")
+    pos, idat, palette = 8, bytearray(), b""
+    width = height = color = 0
+    while pos + 8 <= len(data):
+        length, kind = struct.unpack(">I4s", data[pos : pos + 8])
+        payload = data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if kind == b"IHDR":
+            width, height, depth, color, _, _, interlace = struct.unpack(">IIBBBBB", payload)
+            if depth != 8 or interlace != 0 or color not in (0, 2, 3, 4, 6):
+                raise ValueError("PNG no admitido (solo 8 bits sin entrelazar)")
+        elif kind == b"PLTE":
+            palette = payload
+        elif kind == b"IDAT":
+            idat += payload
+        elif kind == b"IEND":
+            break
+    if not width or not height:
+        raise ValueError("PNG sin cabecera")
+    bpp = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]
+    stride = width * bpp
+    raw = zlib.decompress(bytes(idat))
+    if len(raw) < height * (stride + 1):
+        raise ValueError("PNG truncado")
+    prev = bytearray(stride)
+    luma = bytearray(width * height)
+    for y in range(height):
+        start = y * (stride + 1)
+        kind = raw[start]
+        row = bytearray(raw[start + 1 : start + 1 + stride])
+        if kind == 1:
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 0xFF
+        elif kind == 2:
+            row = bytearray((a + b) & 0xFF for a, b in zip(row, prev, strict=True))
+        elif kind == 3:
+            for i in range(stride):
+                left = row[i - bpp] if i >= bpp else 0
+                row[i] = (row[i] + ((left + prev[i]) >> 1)) & 0xFF
+        elif kind == 4:
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pred = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+                row[i] = (row[i] + pred) & 0xFF
+        elif kind != 0:
+            raise ValueError("filtro PNG desconocido")
+        out = y * width
+        for x in range(width):
+            px = row[x * bpp : (x + 1) * bpp]
+            if color == 3:
+                r, g, b_ = palette[px[0] * 3 : px[0] * 3 + 3]
+                value, alpha = (r * 299 + g * 587 + b_ * 114) // 1000, 255
+            elif color in (0, 4):
+                value, alpha = px[0], px[1] if color == 4 else 255
+            else:
+                value = (px[0] * 299 + px[1] * 587 + px[2] * 114) // 1000
+                alpha = px[3] if color == 6 else 255
+            luma[out + x] = value if alpha >= 128 else 0
+        prev = row
+    return width, height, bytes(luma)
+
+
+def openai_mask_png(mask: bytes, width: int, height: int) -> bytes:
+    """Convierte la máscara de Extrude (blanco = editar) a la de OpenAI (transparente = editar).
+
+    OpenAI exige un PNG RGBA del mismo tamaño que la primera imagen: se reescala al vecino más
+    próximo si la captura llegó a otra resolución.
+    """
+    src_w, src_h, luma = decode_png_luma(mask)
+    rows = bytearray()
+    for y in range(height):
+        sy = min(src_h - 1, y * src_h // height)
+        rows.append(0)
+        for x in range(width):
+            edit = luma[sy * src_w + min(src_w - 1, x * src_w // width)] >= 128
+            rows += b"\x00\x00\x00\x00" if edit else b"\x00\x00\x00\xff"
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+        + _png_chunk(b"IDAT", zlib.compress(bytes(rows), 6))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+# view: captura del modelo 3D · semantic: mapa de capas en colores planos · style: render
+# aprobado de otra vista · base_render: render aprobado que se retoca (se conserva fuera de la
+# máscara) · mask: PNG del mismo encuadre, blanco = zona a editar, negro = conservar.
+REFERENCE_ROLES = ("view", "semantic", "style", "base_render", "mask")
+ROLE_PREFIX = {
+    "view": "vista",
+    "semantic": "mapa",
+    "style": "estilo",
+    "base_render": "base",
+    "mask": "mascara",
+}
 
 
 @dataclass(frozen=True)
 class Reference:
-    """Captura o pase auxiliar enviado como referencia (view | semantic | style)."""
+    """Captura o pase auxiliar enviado como referencia (ver REFERENCE_ROLES)."""
 
     name: str
     mime: str
@@ -293,10 +403,25 @@ class OpenAIImageProvider:
         client = openai.OpenAI(
             api_key=_env("OPENAI_API_KEY"), max_retries=0, timeout=TIMEOUT_S, base_url=self.base_url
         )
-        images = [(r.name, r.data, r.mime) for r in references]
+        # Edición selectiva: OpenAI aplica `mask` a la PRIMERA imagen y la interpreta por su
+        # canal alfa (transparente = editar), así que el render base va delante y la máscara de
+        # Extrude (blanco = editar) se convierte a ese formato en lugar de enviarse como imagen.
+        masks = [r for r in references if r.role == "mask"]
+        images_refs = [r for r in references if r.role != "mask"]
+        images_refs.sort(key=lambda r: r.role != "base_render")
+        images = [(r.name, r.data, r.mime) for r in images_refs]
         extra: dict[str, Any] = {}
         if model.startswith("gpt-image-"):
             extra["input_fidelity"] = "high"
+        if len(masks) == 1 and images_refs:
+            first = images_refs[0]
+            try:
+                alpha = openai_mask_png(masks[0].data, first.width, first.height)
+            except (ValueError, zlib.error) as exc:
+                raise ProviderError(
+                    "invalid", "La máscara no es un PNG válido.", "Vuelve a dibujarla."
+                ) from exc
+            extra["mask"] = (masks[0].name.rsplit(".", 1)[0] + ".png", alpha, "image/png")
         try:
             response = client.images.edit(
                 model=model,
@@ -418,7 +543,19 @@ class GeminiImageProvider:
         view_count = sum(1 for r in references if r.role == "view")
         view_idx = 0
         for ref in references:
-            if ref.role == "semantic":
+            if ref.role == "base_render":
+                label = (
+                    "Render arquitectónico ya aprobado (CONSERVA INTACTO todo lo que esté fuera "
+                    "de la zona blanca de la máscara: mismos edificios, materiales, cielo, luz, "
+                    "personas y encuadre):"
+                )
+            elif ref.role == "mask":
+                label = (
+                    "Máscara de edición localizada (mismo encuadre píxel a píxel: modifica "
+                    "ÚNICAMENTE la región en BLANCO según las instrucciones del usuario; todo lo "
+                    "que esté en NEGRO debe permanecer píxel a píxel igual al render aprobado):"
+                )
+            elif ref.role == "semantic":
                 label = (
                     "Mapa semántico de capas de la vista principal (mismo encuadre píxel a "
                     "píxel: usa estos colores planos exclusivamente para distinguir qué es "
@@ -782,9 +919,24 @@ def parse_references(raw: object) -> list[Reference]:
         ext = MIME_EXT[mime]
         raw_role = item.get("role")
         role = raw_role if isinstance(raw_role, str) and raw_role in REFERENCE_ROLES else "view"
-        prefix = {"view": "vista", "semantic": "mapa", "style": "estilo"}[role]
+        if role == "mask" and mime != "image/png":
+            raise ImageError(
+                400, "invalid", "La máscara de edición debe ser PNG.", "Vuelve a dibujarla."
+            )
         references.append(
-            Reference(f"{prefix}-{index + 1}.{ext}", mime, data, width, height, role)
+            Reference(f"{ROLE_PREFIX[role]}-{index + 1}.{ext}", mime, data, width, height, role)
+        )
+    roles = [r.role for r in references]
+    if roles.count("mask") > 1 or roles.count("base_render") > 1:
+        raise ImageError(
+            400, "invalid", "Solo se admite una máscara y un render base.", "Quita las sobrantes."
+        )
+    if "mask" in roles and "base_render" not in roles:
+        raise ImageError(
+            400,
+            "invalid",
+            "La máscara necesita el render aprobado que se va a retocar.",
+            "Añade el render base.",
         )
     return references
 
