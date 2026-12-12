@@ -26,9 +26,12 @@ from extrude.image_gen import (
     OpenAIImageProvider,
     Reference,
     SimulatedImageProvider,
+    decode_png_luma,
     encode_png,
     fit_box,
     image_info,
+    openai_mask_png,
+    parse_references,
     suggest_prompt,
 )
 from extrude.server import create_server
@@ -40,6 +43,52 @@ REFERENCE = {"data": base64.b64encode(PNG).decode()}
 
 def reference() -> Reference:
     return Reference("vista-1.png", "image/png", PNG, 64, 36)
+
+
+def mask_png(width: int = 64, height: int = 36) -> bytes:
+    """Máscara de Extrude: mitad izquierda en blanco (editar), mitad derecha en negro."""
+    row = b"".join(b"\xff\xff\xff" if x < width // 2 else b"\x00\x00\x00" for x in range(width))
+    return encode_png(width, height, row * height)
+
+
+BASE = encode_png(64, 36, bytes([90, 120, 160]) * (64 * 36))
+
+
+def masked_references() -> list[Reference]:
+    return [
+        Reference("base-1.png", "image/png", BASE, 64, 36, role="base_render"),
+        Reference("mascara-2.png", "image/png", mask_png(32, 18), 32, 18, role="mask"),
+        reference(),
+    ]
+
+
+def test_mask_is_converted_to_openai_alpha_at_the_base_size() -> None:
+    out = openai_mask_png(mask_png(32, 18), 64, 36)
+    assert image_info(out) == ("image/png", 64, 36)
+    assert out[25] == 6  # tipo de color RGBA
+    width, height, luma = decode_png_luma(out)
+    # transparente (alfa 0) cuenta como «no editar» al releerlo: la mitad editable queda a 0
+    assert (width, height) == (64, 36)
+    assert luma[0] == 0 and luma[63] == 0
+
+
+def test_parse_references_accepts_base_render_and_mask() -> None:
+    def item(data: bytes, role: str) -> dict[str, str]:
+        return {"data": base64.b64encode(data).decode(), "role": role}
+
+    refs = parse_references([item(BASE, "base_render"), item(mask_png(), "mask"), REFERENCE])
+    assert [(r.role, r.name) for r in refs] == [
+        ("base_render", "base-1.png"),
+        ("mask", "mascara-2.png"),
+        ("view", "vista-3.png"),
+    ]
+    with pytest.raises(ImageError, match="render aprobado"):
+        parse_references([item(mask_png(), "mask"), REFERENCE])
+    with pytest.raises(ImageError, match="una máscara"):
+        parse_references([item(BASE, "base_render"), item(mask_png(), "mask")] * 2)
+    jpeg = b"\xff\xd8\xff\xc0\x00\x11\x08\x00\x24\x00\x40" + bytes(32)
+    with pytest.raises(ImageError, match="debe ser PNG"):
+        parse_references([item(BASE, "base_render"), item(jpeg, "mask")])
 
 
 def test_png_roundtrip_and_real_dimensions() -> None:
@@ -337,6 +386,54 @@ def test_gemini_sends_reference_and_image_config(
     assert "Mapa semántico" in multi[2]["text"]
     assert "Referencia de estilo" in multi[4]["text"]
     assert multi[6] == {"text": "Render fiel"}
+
+
+def test_openai_sends_mask_apart_and_base_render_first(
+    provider_api: tuple[str, Stub], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("openai")
+    base, stub = provider_api
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    provider = OpenAIImageProvider(base_url=f"{base}/v1")
+    plan = provider.plan("gpt-image-2", "standard", 16 / 9)
+    refs = masked_references()
+    refs.reverse()  # el render base debe ir el primero aunque llegue el último
+    provider.generate("gpt-image-2", "Cambia solo el cielo", refs, plan)
+    body = stub.requests[-1]["body"]
+    assert b'name="mask"; filename="mascara-2.png"' in body
+    assert body.count(b'name="image[]"') == 2  # la máscara no se envía como imagen
+    assert body.index(b'filename="base-1.png"') < body.index(b'filename="vista-1.png"')
+    assert mask_png(32, 18) not in body  # va convertida a RGBA, no la original
+    assert openai_mask_png(mask_png(32, 18), 64, 36) in body
+
+    stub.requests.clear()
+    provider.generate("gpt-image-2", "x", [reference()], plan)
+    assert b'name="mask"' not in stub.requests[-1]["body"]  # sin máscara, como antes
+
+    broken = Reference("mascara-2.png", "image/png", b"\x89PNG\r\n\x1a\nroto", 1, 1, role="mask")
+    with pytest.raises(ProviderError) as caught:
+        provider.generate("gpt-image-2", "x", [masked_references()[0], broken], plan)
+    assert caught.value.kind == "invalid" and not stub.requests[1:]
+
+
+def test_gemini_labels_base_render_and_mask(
+    provider_api: tuple[str, Stub], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, stub = provider_api
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    provider = GeminiImageProvider(url=base + "/v1beta/models/{model}:generateContent")
+    model = "gemini-3.1-flash-image-preview"
+    plan = provider.plan(model, "standard", 16 / 9)
+    provider.generate(model, "Cambia solo el cielo", masked_references(), plan)
+    parts = json.loads(stub.requests[-1]["body"])["contents"][0]["parts"]
+    assert parts[0]["text"].startswith("Render arquitectónico ya aprobado (CONSERVA INTACTO")
+    assert base64.b64decode(parts[1]["inlineData"]["data"]) == BASE
+    assert parts[2]["text"].startswith("Máscara de edición localizada")
+    assert "ÚNICAMENTE la región en BLANCO" in parts[2]["text"]
+    # Gemini recibe la máscara tal cual (blanco = editar), sin convertirla
+    assert base64.b64decode(parts[3]["inlineData"]["data"]) == mask_png(32, 18)
+    assert "Imagen de referencia" in parts[4]["text"]
+    assert parts[-1] == {"text": "Cambia solo el cielo"}
 
 
 def test_service_reports_real_size_when_provider_returns_less(
