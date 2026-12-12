@@ -143,7 +143,7 @@ de inicio. No necesitas activar una API de IA. Si todavía no has arrancado el v
 1. Con `just dev` en marcha, abre el visor. Verás la **pantalla de inicio** con tres ejemplos de
    un clic: manzana 2D, manzana en coordenadas UTM y bloques anidados.
 2. Pulsa **Manzana 2D**. Cuando termine la carga aparece el espacio de trabajo.
-3. Gira la vista arrastrando, acerca con la rueda, pulsa **F** para encuadrar todo.
+3. Desplaza arrastrando con la rueda pulsada, orbita con **Mayús + rueda**, acerca girando la rueda y pulsa **F** (o doble clic de rueda) para encuadrar todo.
 4. Pulsa un edificio: la tarjeta muestra su etiqueta (E-001…), altura, plantas, cota y capa.
 5. En el panel derecho, arrastra la línea de tiempo del **Sol** o pulsa **Espacio** para ver el
    recorrido del día y sus sombras.
@@ -327,7 +327,11 @@ También puedes abrir un modelo por URL: `http://localhost:5173/?model=/ruta/mod
 
 ### 5.3 Navegar
 
-- **Arrastrar**: orbitar. **Rueda**: acercar/alejar. **Doble clic**: centrar en ese punto.
+- Por defecto, **como en AutoCAD**: arrastrar con la **rueda pulsada** desplaza, **Mayús + rueda
+  pulsada** orbita, **girar la rueda** acerca o aleja hacia el cursor y **doble clic de rueda**
+  encuadra todo. El botón izquierdo solo selecciona. **Doble clic** izquierdo centra en ese punto.
+- Con trackpad (sin botón central) cambia a **Órbita** en Inspector → Cámara → Ratón: arrastrar
+  orbita, botón derecho desplaza y la rueda acerca. La elección se recuerda en este navegador.
 - **Cubo de orientación**: vistas de planta, alzados norte/sur/este/oeste e isométrica.
 - **Perspectiva / Ortográfica** en la barra superior.
 - **F**: encuadrar todo el modelo. En la tarjeta de un objeto, **Enfocar** lo encuadra a él.
