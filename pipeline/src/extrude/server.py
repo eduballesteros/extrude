@@ -50,8 +50,9 @@ Solo librería estándar. Pensado para uso local (escucha en 127.0.0.1 por defec
 Seguridad: el archivo subido se guarda con nombre fijo (solo se usa su extensión), con límite
 de tamaño; los ids de trabajo y los nombres de archivo se validan con una lista blanca (sin
 rutas arbitrarias: nada de `..`, rutas absolutas ni otras subcarpetas); CORS solo para los
-orígenes indicados; una conversión a la vez (CPU intensiva); se conservan los últimos
-`MAX_JOBS` trabajos.
+orígenes indicados; una conversión a la vez (CPU intensiva). Los proyectos convertidos (plano
+original + informe) no se borran nunca solos; del resto de trabajos (conversiones fallidas, GLB
+abiertos sin plano) se conservan los `MAX_JOBS` más recientes.
 """
 
 from __future__ import annotations
@@ -123,7 +124,9 @@ from extrude.video_gen import VideoService, default_video_providers
 DEFAULT_PORT = 8765
 DEFAULT_MAX_MB = 500
 DEFAULT_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173")
-MAX_JOBS = 10  # trabajos terminados que se conservan (los activos van aparte, ver MAX_WAITING)
+# Trabajos terminados que NO son proyectos (fallidos, GLB sin plano) que se conservan. Los
+# proyectos convertidos no cuentan ni se podan (ver JobStore.prune); los activos van aparte.
+MAX_JOBS = 10
 # Capacidad: una conversión en curso y hasta MAX_WAITING esperando (síncronas o asíncronas).
 # Por encima, 503 con Retry-After sin leer el cuerpo: ni hilos, ni carpetas, ni memoria sin límite.
 MAX_WAITING = 4
@@ -174,7 +177,7 @@ JOB_RESULT = "result.json"
 PREVIOUS_OUT = "out.prev"
 PREVIOUS_CONFIG = "config.prev.yaml"
 PREVIOUS_RESULT = "result.prev.json"
-MAX_LISTED_PROJECTS = 12
+MAX_LISTED_PROJECTS = 500  # los proyectos ya no se podan: listarlos todos (acotado)
 LIBRARY_TEXTURE = re.compile(r"^/api/library/([a-z]{1,32})\.png$")
 # Los INSERT pueden quedar fuera del bbox geométrico: los índices de convert._write_tiles
 # son enteros con signo, sin límite de seis dígitos. Solo se admiten dígitos ASCII.
@@ -280,7 +283,8 @@ def host_name(header: str | None) -> str:
 
 class JobStore:
     """Carpetas de trabajo en `jobs_dir`. Se conservan todas las activas (acotadas por la
-    capacidad del servidor) y las MAX_JOBS terminadas más recientes."""
+    capacidad del servidor), todos los proyectos convertidos y, del resto de trabajos
+    terminados, los MAX_JOBS más recientes."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -381,7 +385,11 @@ class JobStore:
     def prune(self, keep: int = MAX_JOBS) -> None:
         """Borra los trabajos terminados más antiguos por encima de `keep` (y sus estados).
         Los activos (en cola o convirtiéndose) no cuentan ni se tocan.
-        Los proyectos con propietario son persistentes: su cuota limita las altas, no los borra.
+        Los proyectos convertidos (plano original + informe: los que lista /api/projects) son
+        trabajo del usuario y no se borran nunca solos, haya o no modo compartido; antes se
+        perdía el más antiguo al convertir el 11.º. Solo se podan conversiones fallidas y
+        trabajos sin plano. Los proyectos con propietario también son persistentes: su cuota
+        limita las altas, no los borra.
 
         La lista de carpetas y la de activos se toman juntas bajo el lock de create(): una
         carpeta recién creada o ya está reservada o aún no existe, nunca «huérfana». Los
@@ -400,6 +408,7 @@ class JobStore:
                         and JOB_ID.match(p.name)
                         and p.name not in active
                         and not (p / ACCESS_FILE).is_file()
+                        and not is_project(p)
                     ),
                     key=lambda p: p.stat().st_mtime,
                 )
@@ -718,6 +727,11 @@ def job_source(job_dir: Path) -> Path | None:
     return next((p for s in sorted(ALLOWED_INPUTS) if (p := job_dir / f"input{s}").is_file()), None)
 
 
+def is_project(job_dir: Path) -> bool:
+    """Conversión con plano original e informe: un proyecto del usuario (nunca se poda)."""
+    return (job_dir / "out" / "report.json").is_file() and job_source(job_dir) is not None
+
+
 def job_meta(job_dir: Path) -> dict[str, Any] | None:
     """Nombre y opciones con que se convirtió; para trabajos antiguos, del informe."""
     try:
@@ -786,9 +800,9 @@ def list_projects(jobs_dir: Path, visible: Callable[[str], bool]) -> list[dict[s
     found: list[tuple[float, dict[str, Any]]] = []
     for job_dir in jobs_dir.iterdir():
         report_path = job_dir / "out" / "report.json"
-        if not JOB_ID.match(job_dir.name) or not report_path.is_file():
+        if not JOB_ID.match(job_dir.name) or not is_project(job_dir):
             continue
-        if job_source(job_dir) is None or not visible(job_dir.name):
+        if not visible(job_dir.name):
             continue
         try:
             report = json.loads(report_path.read_text(encoding="utf-8"))
