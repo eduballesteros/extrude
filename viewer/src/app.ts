@@ -35,6 +35,7 @@ import {
 import { Loupe, snapHit, type SnapResult, toScreen } from './scene/loupe';
 import { boundsOf, Navigation, type ViewPreset } from './scene/navigation';
 import { describeHit, firstVisibleHit } from './scene/picking';
+import { shouldFitToView } from './scene/shadows';
 import { composeIso, geolocate, splitIso } from './scene/sun';
 import { sharpenTextures } from './scene/textures';
 import { defaultState, type LightType, type Vec3, type ViewerState } from './state';
@@ -622,7 +623,7 @@ export class App {
     if (this.lighting.update(now)) this.demand.invalidate();
     if (!this.demand.consume(this.nav.camera)) return;
     if (this.demand.cameraChanged) this.pointerDirty = true;
-    const viewFit = this.state.shadows.fit !== 'scene';
+    const viewFit = this.sceneBox ? shouldFitToView(this.state.shadows.fit, this.sceneBox) : false;
     if (this.shadowsDirty || (viewFit && this.demand.cameraChanged)) {
       this.lighting.fitShadows(this.state.shadows, this.nav.orbit.target, this.nav.distance);
       this.renderer.shadowMap.needsUpdate = true;

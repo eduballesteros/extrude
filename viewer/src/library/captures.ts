@@ -6,7 +6,7 @@ import type { App } from '../app';
 import { download } from '../export/download';
 import type { ViewManager } from '../views/viewManager';
 import type { SceneView } from '../views/viewState';
-import { inspectImage, resizeImage } from './bitmap';
+import { computeFidelityScore, type FidelityMetrics, inspectImage, resizeImage } from './bitmap';
 import type { GenerationJob } from './generation';
 import {
   type CapturePreset,
@@ -24,6 +24,34 @@ export class MissingFileError extends Error {
   }
 }
 
+/** Huella determinista del estado visual de una vista para detectar capturas obsoletas. */
+export function viewSignature(view: SceneView): string {
+  return JSON.stringify({
+    camera: view.camera,
+    render: view.render,
+    sun: view.sun,
+    ambient: view.ambient,
+    shadows: view.shadows,
+    lights: view.lights,
+    layers: view.layers,
+    ground: view.ground,
+    tonemapping: view.tonemapping,
+  });
+}
+
+/** Comprueba si una captura sigue reflejando la revisión actual del modelo y la vista. */
+export function isCaptureFresh(
+  capture: Pick<LibraryImage, 'modelRevision' | 'viewSignature'>,
+  currentRevision: string | null,
+  view: SceneView,
+): boolean {
+  if ((capture.modelRevision ?? null) !== currentRevision) return false;
+  if (capture.viewSignature !== undefined && capture.viewSignature !== viewSignature(view)) {
+    return false;
+  }
+  return true;
+}
+
 export class Captures {
   constructor(
     private readonly app: App,
@@ -38,9 +66,44 @@ export class Captures {
     return this.app.model?.name ?? null;
   }
 
+  get modelRevision(): string | null {
+    return (
+      this.app.model?.extras?.material_revision ?? this.app.model?.extras?.geometry_revision ?? null
+    );
+  }
+
+  /** Indica si la captura sigue vigente para el modelo y el estado actual de la vista. */
+  isFresh(capture: LibraryImage, view: SceneView): boolean {
+    return isCaptureFresh(capture, this.modelRevision, view);
+  }
+
   /** Dimensiones finales de la captura de esa vista (conserva su proporción). */
   size(view: SceneView, preset: CapturePreset): { width: number; height: number } {
     return captureSize(view.render.width, view.render.height, preset);
+  }
+
+  /** Captura temporal de una vista a una hora solar concreta (para Estudio Solar en 1 clic). */
+  async captureAtHour(
+    viewId: string,
+    hour: number,
+  ): Promise<{ blob: Blob; width: number; height: number }> {
+    const view = this.views.views.find((v) => v.id === viewId);
+    if (!view) throw new Error('Esa vista ya no existe.');
+    const { width, height } = this.size(view, 'HD');
+    const blob = await this.views.captureViewAtHour(viewId, width, height, hour);
+    return { blob, width, height };
+  }
+
+  /** Renderiza el mapa semántico de capas (colores planos, lado mayor ≤ 1024 px). */
+  async captureSemantic(viewId: string): Promise<{ blob: Blob; width: number; height: number }> {
+    const view = this.views.views.find((v) => v.id === viewId);
+    if (!view) throw new Error('Esa vista ya no existe.');
+    const hd = this.size(view, 'HD');
+    const scale = Math.min(1, 1024 / Math.max(hd.width, hd.height));
+    const width = Math.max(1, Math.round(hd.width * scale));
+    const height = Math.max(1, Math.round(hd.height * scale));
+    const blob = await this.views.captureSemanticView(viewId, width, height);
+    return { blob, width, height };
   }
 
   /** Renderiza la vista a HD o 4K y la guarda en la biblioteca como registro nuevo. */
@@ -63,10 +126,8 @@ export class Captures {
         mime: 'image/png',
         thumbnail: facts.thumbnail,
         preset,
-        modelRevision:
-          this.app.model?.extras?.material_revision ??
-          this.app.model?.extras?.geometry_revision ??
-          null,
+        modelRevision: this.modelRevision,
+        viewSignature: viewSignature(view),
         filename: imageFilename({
           project,
           view: view.name,
@@ -98,6 +159,17 @@ export class Captures {
     const mime = job.result?.mime ?? (blob.type || 'image/png');
     const date = new Date();
     const simulated = job.result?.simulated ?? false;
+    let fidelity: FidelityMetrics | undefined;
+    if (!simulated && sources[0]) {
+      try {
+        const origBlob = await this.library.blob(sources[0].id);
+        if (origBlob) {
+          fidelity = (await computeFidelityScore(origBlob, blob)) ?? undefined;
+        }
+      } catch {
+        // El cálculo de fidelidad es informativo; nunca debe impedir guardar el render.
+      }
+    }
     return this.library.add(
       {
         project,
@@ -120,6 +192,7 @@ export class Captures {
         sourceImageIds: sources.map((source) => source.id),
         simulated,
         matchesRequest: job.result?.matchesRequest ?? true,
+        ...(fidelity ? { fidelity } : {}),
         filename: imageFilename({
           project,
           view: view.name,

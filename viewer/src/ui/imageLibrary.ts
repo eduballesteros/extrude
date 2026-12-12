@@ -4,6 +4,8 @@
  * no hay dos listas que puedan desincronizarse.
  */
 import type { App } from '../app';
+import { exportPresentationSheet, type SheetItem } from '../export/sheet';
+import { edgeOverlayDataUrl } from '../library/bitmap';
 import type { Captures } from '../library/captures';
 import {
   type CapturePreset,
@@ -23,6 +25,10 @@ export interface LibraryContext {
   captures: Captures;
   /** Abre el flujo de generación con IA, opcionalmente con una vista ya elegida. */
   generate(viewId?: string): void;
+  /** Abre el flujo de generación fijando una imagen IA aprobada como referencia de estilo. */
+  useAsStyle?(image: LibraryImage): void;
+  /** Abre el diálogo de vídeo (Google Veo o recorrido 3D → Render). */
+  video?(startImage?: LibraryImage): void;
 }
 
 function message(error: unknown): string {
@@ -75,6 +81,15 @@ export function imageBadges(image: LibraryImage): { text: string; kind: string; 
       title: `Se pidió ${image.requested?.label ?? 'otra resolución'} y el proveedor devolvió ${image.width}×${image.height}.`,
     });
   }
+  if (image.kind === 'ai' && image.fidelity && !image.simulated) {
+    const { score, level } = image.fidelity;
+    badges.push({
+      text: level === 'low' ? `Revisar 3D (${score}%)` : `Fidelidad ${score}%`,
+      kind: level === 'high' ? 'ok' : level === 'low' ? 'warn' : 'info',
+      title:
+        'Alineación automática de aristas estructurales respecto a la captura 3D original (pulsa Comparar → Aristas 3D para inspeccionarla).',
+    });
+  }
   return badges;
 }
 
@@ -101,6 +116,44 @@ export class LibraryActions {
       return;
     }
     void this.viewer.show(image, source);
+  }
+
+  useAsStyle(image: LibraryImage): void {
+    this.viewer.close();
+    this.ctx.useAsStyle?.(image);
+  }
+
+  video(startImage?: LibraryImage): void {
+    this.viewer.close();
+    this.ctx.video?.(startImage);
+  }
+
+  async exportSheet(images: readonly LibraryImage[], subtitle: string): Promise<void> {
+    const project = this.ctx.captures.project ?? 'Proyecto';
+    try {
+      const items: SheetItem[] = [];
+      for (const img of images.slice(0, 4)) {
+        const blob = await this.ctx.captures.library.blob(img.id);
+        if (!blob) continue;
+        const fid = img.fidelity && !img.simulated ? ` · Fidelidad ${img.fidelity.score}%` : '';
+        items.push({
+          blob,
+          title: `${img.viewName} — ${kindLabel(img)}`,
+          meta: `${img.width}×${img.height}${fid}`,
+        });
+      }
+      if (items.length === 0) {
+        this.ctx.app.notify(
+          'No hay archivos de imagen disponibles para montar la lámina.',
+          'error',
+        );
+        return;
+      }
+      const filename = await exportPresentationSheet(project, subtitle, items);
+      this.ctx.app.notify(`Lámina A3 descargada (${filename}).`, 'success');
+    } catch (error) {
+      this.notifyError(error);
+    }
   }
 
   download(image: LibraryImage): void {
@@ -234,6 +287,17 @@ export function imageItem(
         onClick: () => actions.compare(image),
       }),
     );
+    if (!image.simulated && actions.ctx.useAsStyle) {
+      row.append(
+        button({
+          icon: 'palette',
+          title: 'Usar este render como referencia de estilo y materiales para otras vistas',
+          variant: 'ghost',
+          size: 'sm',
+          onClick: () => actions.useAsStyle(image),
+        }),
+      );
+    }
     const size = actions.ctx.captures.upscaleSize(image);
     if (size && !image.upscaledFrom) {
       row.append(
@@ -368,6 +432,17 @@ export class ImageViewer {
       ...(original
         ? [
             button({
+              label: 'Lámina 3D + Render',
+              icon: 'frame',
+              variant: 'ghost',
+              size: 'sm',
+              onClick: () =>
+                void this.actions.exportSheet(
+                  [original, image],
+                  `Comparativa Modelo 3D vs. Render · ${image.viewName}`,
+                ),
+            }),
+            button({
               label: 'Descargar original',
               icon: 'download',
               variant: 'ghost',
@@ -386,6 +461,28 @@ export class ImageViewer {
               }),
             ]
           : []),
+      ...(image.kind === 'ai' && !image.simulated && this.actions.ctx.useAsStyle
+        ? [
+            button({
+              label: 'Usar como estilo',
+              icon: 'palette',
+              variant: 'ghost',
+              size: 'sm',
+              onClick: () => this.actions.useAsStyle(image),
+            }),
+          ]
+        : []),
+      ...(this.actions.ctx.video
+        ? [
+            button({
+              label: 'Animar (Veo)',
+              icon: 'play',
+              variant: 'ghost',
+              size: 'sm',
+              onClick: () => this.actions.video(image),
+            }),
+          ]
+        : []),
       button({
         label: original ? 'Descargar resultado' : 'Descargar',
         icon: 'download',
@@ -418,10 +515,20 @@ export class ImageViewer {
       this.stage.replaceChildren(this.missing(original));
       return;
     }
-    this.stage.replaceChildren(this.comparison(url, originalUrl, image));
+    this.stage.replaceChildren(this.comparison(url, originalUrl, image, original));
   }
 
-  private comparison(resultUrl: string, originalUrl: string, image: LibraryImage): HTMLElement {
+  private comparison(
+    resultUrl: string,
+    originalUrl: string,
+    image: LibraryImage,
+    original: LibraryImage,
+  ): HTMLElement {
+    type Mode = 'split' | 'overlay' | 'edges';
+    let mode: Mode = 'split';
+    let edgeUrl: string | null = null;
+    let edgeLoading = false;
+
     const range = h('input', {
       type: 'range',
       class: 'compare-range',
@@ -430,20 +537,122 @@ export class ImageViewer {
       value: '50',
       attrs: { 'aria-label': 'Posición de la cortinilla entre original y resultado' },
     });
-    const top = h('div', { class: 'compare-top' }, h('img', { src: originalUrl, alt: 'Original' }));
+    const opacitySlider = h('input', {
+      type: 'range',
+      class: 'compare-opacity',
+      min: '0',
+      max: '100',
+      value: '50',
+      attrs: { 'aria-label': 'Opacidad de la superposición' },
+    });
+    const topImg = h('img', { src: originalUrl, alt: 'Original' });
+    const top = h('div', { class: 'compare-top' }, topImg);
+    const leftTag = h('span', { class: 'compare-tag is-left', textContent: 'Captura original' });
+    const rightTag = h('span', { class: 'compare-tag is-right', textContent: kindLabel(image) });
     const frame = h(
       'div',
       { class: 'compare', attrs: { style: `aspect-ratio:${image.width}/${image.height}` } },
       h('img', { class: 'compare-base', src: resultUrl, alt: 'Resultado de IA' }),
       top,
-      h('span', { class: 'compare-tag is-left', textContent: 'Captura original' }),
-      h('span', { class: 'compare-tag is-right', textContent: kindLabel(image) }),
+      leftTag,
+      rightTag,
       range,
     );
-    const sync = (): void => frame.style.setProperty('--split', `${range.value}%`);
-    range.addEventListener('input', sync);
-    sync();
-    return frame;
+
+    const origAspect = original.width / Math.max(1, original.height);
+    const resAspect = image.width / Math.max(1, image.height);
+    const aspectDrift = Math.abs(origAspect - resAspect) / origAspect > 0.02;
+
+    const syncSplit = (): void => frame.style.setProperty('--split', `${range.value}%`);
+    const syncOpacity = (): void => {
+      frame.style.setProperty('--overlay-alpha', String(Number(opacitySlider.value) / 100));
+    };
+    range.addEventListener('input', syncSplit);
+    opacitySlider.addEventListener('input', syncOpacity);
+    syncSplit();
+    syncOpacity();
+
+    const opacityWrap = h(
+      'label',
+      { class: 'compare-slider-wrap', hidden: true },
+      h('span', { textContent: 'Opacidad' }),
+      opacitySlider,
+    );
+    const modeButtons = new Map<Mode, HTMLButtonElement>();
+    const setMode = (next: Mode): void => {
+      mode = next;
+      frame.classList.toggle('is-overlay', mode === 'overlay');
+      frame.classList.toggle('is-edges', mode === 'edges');
+      range.hidden = mode !== 'split';
+      opacityWrap.hidden = mode === 'split';
+      leftTag.textContent =
+        mode === 'edges'
+          ? 'Aristas 3D sobre render'
+          : mode === 'overlay'
+            ? 'Superposición 3D / IA'
+            : 'Captura original';
+      rightTag.hidden = mode !== 'split';
+      for (const [m, btn] of modeButtons) {
+        btn.setAttribute('aria-pressed', String(m === mode));
+        btn.classList.toggle('is-active', m === mode);
+      }
+      if (mode === 'edges') {
+        opacitySlider.value = '80';
+        syncOpacity();
+        if (edgeUrl) {
+          topImg.src = edgeUrl;
+        } else if (!edgeLoading) {
+          edgeLoading = true;
+          this.actions.ctx.captures.library
+            .blob(original.id)
+            .then((blob) => (blob ? edgeOverlayDataUrl(blob) : ''))
+            .then((url) => {
+              edgeLoading = false;
+              if (url) {
+                edgeUrl = url;
+                if (mode === 'edges') topImg.src = url;
+              }
+            })
+            .catch(() => {
+              edgeLoading = false;
+            });
+        }
+      } else {
+        topImg.src = originalUrl;
+        if (mode === 'overlay') {
+          opacitySlider.value = '50';
+          syncOpacity();
+        }
+      }
+    };
+
+    const controls = h('div', { class: 'compare-controls' });
+    for (const [m, label] of [
+      ['split', 'Cortinilla'],
+      ['overlay', 'Transparencia'],
+      ['edges', 'Aristas 3D'],
+    ] as const) {
+      const btn = button({
+        label,
+        variant: 'ghost',
+        size: 'sm',
+        onClick: () => setMode(m),
+      });
+      modeButtons.set(m, btn);
+      controls.append(btn);
+    }
+    controls.append(opacityWrap);
+    if (aspectDrift) {
+      controls.append(
+        h('span', {
+          class: 'lib-badge is-warn',
+          textContent: 'Proporción distinta al original',
+          title: `Original ${original.width}×${original.height} vs resultado ${image.width}×${image.height}`,
+        }),
+      );
+    }
+    setMode('split');
+    return h('div', { class: 'compare-wrap' }, controls, frame);
   }
 }
 
@@ -477,6 +686,36 @@ export class LibraryDialog {
           'header',
           { class: 'library-header' },
           h('div', { class: 'library-heading' }, this.title, this.summary),
+          ...(ctx.video
+            ? [
+                button({
+                  label: 'Vídeo',
+                  icon: 'play',
+                  variant: 'secondary',
+                  size: 'sm',
+                  title: 'Crear vídeo con Google Veo o recorrido 3D → Render gratuito',
+                  onClick: () => actions.video(),
+                }),
+              ]
+            : []),
+          button({
+            label: 'Lámina A3',
+            icon: 'frame',
+            variant: 'secondary',
+            size: 'sm',
+            title: 'Exporta hasta 4 renders recientes en una lámina A3 de presentación',
+            onClick: () => {
+              const all = ctx.captures.library.images;
+              const ai = all.filter((img) => img.kind === 'ai' && !img.simulated);
+              const chosen = (ai.length > 0 ? ai : all).slice(0, 4);
+              void actions.exportSheet(
+                chosen,
+                ai.length > 0
+                  ? 'Lámina de presentación · Renders del proyecto'
+                  : 'Lámina de presentación · Vistas del modelo 3D',
+              );
+            },
+          }),
           button({
             label: 'Generar con IA',
             icon: 'palette',

@@ -53,9 +53,10 @@ export interface LibraryImage {
   bytes: number;
   filename: string;
   thumbnail: string;
-  /** Captura: resolución elegida y revisión del modelo en ese momento. */
+  /** Captura: resolución elegida, revisión del modelo y huella de la vista en ese momento. */
   preset?: CapturePreset;
   modelRevision?: string | null;
+  viewSignature?: string;
   /** IA: procedencia completa. */
   prompt?: string;
   provider?: string;
@@ -68,6 +69,8 @@ export interface LibraryImage {
   simulated?: boolean;
   /** El archivo recibido alcanza la resolución pedida. */
   matchesRequest?: boolean;
+  /** Puntuación automática de alineación de aristas 3D frente al render IA (0–100). */
+  fidelity?: { score: number; level: 'high' | 'medium' | 'low' };
   /** Ampliación por interpolación de otra imagen (no es resolución nativa). */
   upscaledFrom?: string;
 }

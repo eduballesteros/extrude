@@ -282,6 +282,7 @@ def test_openai_sends_reference_prompt_and_size_once(
     sent = stub.requests[0]
     assert sent["headers"]["authorization"] == f"Bearer {KEY}"
     assert b"Fachadas de ladrillo claro" in sent["body"] and b"1920x1088" in sent["body"]
+    assert b"input_fidelity" in sent["body"] and b"high" in sent["body"]
     assert PNG in sent["body"] and KEY.encode() not in sent["body"]
 
     for mode, kind in (("500", "provider"), ("400", "rejected")):
@@ -307,8 +308,12 @@ def test_gemini_sends_reference_and_image_config(
     sent = stub.requests[0]
     body = json.loads(sent["body"])
     assert sent["headers"]["x-goog-api-key"] == KEY and KEY not in sent["path"]
-    assert body["contents"][0]["parts"][0] == {"text": "Luz de atardecer"}
-    assert body["contents"][0]["parts"][1]["inlineData"]["mimeType"] == "image/png"
+    assert "FIDELIDAD AL PROYECTO" in body["systemInstruction"]["parts"][0]["text"]
+    parts = body["contents"][0]["parts"]
+    assert "Imagen de referencia" in parts[0]["text"]
+    assert parts[1]["inlineData"]["mimeType"] == "image/png"
+    assert parts[2] == {"text": "Luz de atardecer"}
+    assert body["generationConfig"]["temperature"] == 0.25
     assert body["generationConfig"]["imageConfig"] == {"aspectRatio": "16:9", "imageSize": "4K"}
 
     stub.mode = "no_image"
@@ -319,6 +324,19 @@ def test_gemini_sends_reference_and_image_config(
     with pytest.raises(ProviderError) as caught:
         provider.generate(model, "x", [reference()], plan)
     assert caught.value.kind == "provider" and len(stub.requests) == 3
+
+    stub.mode = "ok"
+    refs = [
+        reference(),
+        Reference("mapa-2.png", "image/png", PNG, 64, 36, role="semantic"),
+        Reference("estilo-3.png", "image/png", PNG, 64, 36, role="style"),
+    ]
+    provider.generate(model, "Render fiel", refs, plan)
+    multi = json.loads(stub.requests[-1]["body"])["contents"][0]["parts"]
+    assert "Imagen de referencia" in multi[0]["text"]
+    assert "Mapa semántico" in multi[2]["text"]
+    assert "Referencia de estilo" in multi[4]["text"]
+    assert multi[6] == {"text": "Render fiel"}
 
 
 def test_service_reports_real_size_when_provider_returns_less(

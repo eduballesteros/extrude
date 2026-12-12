@@ -101,7 +101,7 @@ class AiLimits:
 
     max_description_chars: int = 4_000
     max_input_tokens: int = 12_000
-    max_output_tokens: int = 2_000
+    max_output_tokens: int = 4_000
     max_objects: int = 200
     session_requests: int = 5
     timeout_s: int = 60
@@ -111,7 +111,7 @@ class AiLimits:
         return cls(
             max_description_chars=_int_env("EXTRUDE_AI_MAX_DESCRIPTION", 4_000),
             max_input_tokens=_int_env("EXTRUDE_AI_MAX_INPUT_TOKENS", 12_000),
-            max_output_tokens=_int_env("EXTRUDE_AI_MAX_OUTPUT_TOKENS", 2_000),
+            max_output_tokens=_int_env("EXTRUDE_AI_MAX_OUTPUT_TOKENS", 4_000),
             max_objects=_int_env("EXTRUDE_AI_MAX_OBJECTS", 200),
             session_requests=_int_env("EXTRUDE_AI_SESSION_REQUESTS", 5),
             timeout_s=_int_env("EXTRUDE_AI_TIMEOUT_S", 60),
@@ -484,8 +484,9 @@ Devuelve solo el objeto JSON del esquema, en español y breve:
 - conflicts: instrucciones incompatibles entre sí o con `protected` (asignaciones manuales que
   no debes cambiar). No las resuelvas por el orden del texto; indica las operaciones afectadas.
 - unsupported: lo que no puede hacerse con las herramientas disponibles, con la capacidad de
-  `planned` que falta (ventanas, balcones, retranqueos, vegetación…). Una textura no crea
-  geometría. Nunca inventes herramientas ni digas que algo está hecho.
+  `planned` que falta (perforar huecos reales en muro, cambiar pendientes de cubierta, especies
+  botánicas concretas, imágenes de referencia…). Una textura no crea geometría. Nunca inventes
+  herramientas ni digas que algo está hecho.
 
 Convenciones: metros; x = este, y = norte del plano (+Y del dibujo), relativas al centro; h =
 altura; floorH = altura de planta configurada (null = desconocida: en building.set_height con

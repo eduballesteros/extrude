@@ -6,7 +6,7 @@
  * botón explícito. El resultado se guarda en la biblioteca junto a su captura original, con el
  * prompt, el proveedor y las dimensiones reales del archivo recibido.
  */
-import { blobToBase64, referenceImage } from '../library/bitmap';
+import { blobToBase64, inspectImage, referenceImage } from '../library/bitmap';
 import {
   GenerationCancelled,
   GenerationError,
@@ -14,16 +14,24 @@ import {
   type ImageGenClient,
   type ImageProviderInfo,
   type ImageProviders,
+  type ReferenceRole,
   type SizePlan,
   type Target,
   TARGET_LABEL,
 } from '../library/generation';
 import type { LibraryImage } from '../library/images';
+import { semanticColorLegend } from '../scene/semanticPass';
 import type { SceneView } from '../views/viewState';
 import { button, h, icon } from './dom';
 import type { LibraryActions } from './imageLibrary';
-import { layerLegend } from './layerLegend';
+import { layerLegend, sceneContextSummary } from './layerLegend';
 import { applySuggestion, promptHas, SUGGESTION_CATEGORIES } from './promptSuggestions';
+import {
+  applyVariantPrompt,
+  MATERIAL_STUDY_VARIANTS,
+  SOLAR_STUDY_VARIANTS,
+  type StudyMode,
+} from './studyVariants';
 
 /** Frase opcional de fidelidad: se muestra entera y el usuario decide si se añade. */
 export const FIDELITY_SENTENCE =
@@ -36,6 +44,11 @@ interface PreparedSource {
   capture: LibraryImage;
   /** Lo que se envía: la captura, reducida si pasa de 2048 px de lado. */
   sent: { data: string; width: number; height: number };
+  /** Pase auxiliar de mapa semántico (colores planos por tipo de capa). */
+  semantic?: { data: string; width: number; height: number };
+  /** Etiqueta y sufijo de prompt en modos de estudio (solar / materiales). */
+  variantLabel?: string;
+  variantSuffix?: string;
 }
 
 function message(error: unknown): string {
@@ -44,17 +57,19 @@ function message(error: unknown): string {
 }
 
 /**
- * Prompt que se envía: el texto del usuario y, si las marca, la leyenda de capas y la frase de
- * fidelidad. Sin texto del usuario no se añade nada.
+ * Prompt que se envía: cuando se activa la fidelidad o la leyenda/datos 3D, las restricciones
+ * invariantes del proyecto abren el prompt para que el generador ancle primero la geometría, y
+ * a continuación va la descripción artística del usuario. Sin texto del usuario no se añade nada.
  */
 export function finalPrompt(
   text: string,
   keepGeometry: boolean,
   legend: string | null = null,
+  sceneContext: string | null = null,
 ): string {
   const prompt = text.trim();
   if (!prompt) return prompt;
-  return [prompt, legend, keepGeometry ? FIDELITY_SENTENCE : null]
+  return [keepGeometry ? FIDELITY_SENTENCE : null, sceneContext, legend, prompt]
     .filter((part): part is string => Boolean(part))
     .join('\n\n');
 }
@@ -102,6 +117,17 @@ export class GenerateDialog {
   private includeLegend = true;
   /** Con varias vistas: una imagen por vista (mismo prompt) en vez de una sola con todas. */
   private perView = true;
+  /** Modo de generación: normal, estudio solar (4 horas) o 3 propuestas materiales. */
+  private studyMode: StudyMode = 'normal';
+  /** En tanda de varias vistas: usar el primer render como ancla de estilo y materiales. */
+  private consistentBatch = true;
+  /** Imagen de referencia de estilo/materiales (render IA de la biblioteca o foto externa). */
+  private styleAnchor: {
+    label: string;
+    thumbnail: string;
+    data: string;
+    source: 'library' | 'external';
+  } | null = null;
   private provider = '';
   private model = '';
   private target: Target = 'hd';
@@ -188,6 +214,54 @@ export class GenerateDialog {
     this.element.hidden = false;
     this.render();
     void this.loadProviders();
+  }
+
+  /** Abre el diálogo fijando un render IA ya aprobado como ancla de estilo y materiales. */
+  async openWithStyle(image: LibraryImage, viewId?: string): Promise<void> {
+    try {
+      const blob = await this.actions.ctx.captures.blob(image);
+      const ref = await referenceImage(blob, image.width, image.height);
+      this.styleAnchor = {
+        label: `Render «${image.viewName}»`,
+        thumbnail: image.thumbnail,
+        data: await blobToBase64(ref.blob),
+        source: 'library',
+      };
+      this.touched();
+      this.open(viewId);
+    } catch (error) {
+      this.actions.ctx.app.notify(message(error), 'error');
+    }
+  }
+
+  /** Carga una foto externa (moodboard de fachada/materiales) como referencia de estilo. */
+  private async loadExternalStyle(file: File): Promise<void> {
+    if (!/^image\/(png|jpeg|webp)$/i.test(file.type)) {
+      this.error = 'La foto de referencia debe ser PNG, JPEG o WebP.';
+      this.render();
+      return;
+    }
+    const maxBytes = this.info?.limits.maxReferenceBytes ?? 12 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      this.error = 'La foto de referencia supera 12 MB. Reduce su tamaño.';
+      this.render();
+      return;
+    }
+    try {
+      const facts = await inspectImage(file);
+      const ref = await referenceImage(file, facts.width, facts.height);
+      this.styleAnchor = {
+        label: file.name,
+        thumbnail: facts.thumbnail,
+        data: await blobToBase64(ref.blob),
+        source: 'external',
+      };
+      this.touched();
+      this.render();
+    } catch (error) {
+      this.error = message(error);
+      this.render();
+    }
   }
 
   /** Cerrar no cancela una generación en curso: sigue y se guarda al terminar. */
@@ -280,7 +354,9 @@ export class GenerateDialog {
     if (!provider) return 'No hay proveedores de imágenes en el servidor.';
     if (!provider.available) return `${provider.name}: ${provider.reason ?? 'no disponible'}`;
     if (!this.model.trim()) return 'Indica el modelo de generación.';
-    if (!this.prompt.trim()) return 'Escribe el prompt: es la instrucción principal.';
+    if (this.studyMode === 'normal' && !this.prompt.trim()) {
+      return 'Escribe el prompt: es la instrucción principal.';
+    }
     if (this.selected.some((id) => this.composedPrompt(id).length > this.maxPrompt)) {
       return `El prompt supera ${this.maxPrompt} caracteres.`;
     }
@@ -291,28 +367,80 @@ export class GenerateDialog {
 
   // --- Preparar las capturas de origen ---------------------------------------------------------
 
-  /** Captura de cada vista elegida (la más reciente o una nueva en HD) y lo que se enviará. */
+  /** Captura de cada vista elegida (la más reciente vigente o una nueva en HD) y variantes. */
   private async prepareSources(): Promise<PreparedSource[]> {
     const { captures } = this.actions.ctx;
     const prepared: PreparedSource[] = [];
-    for (const id of this.selected) {
+    const targetIds = this.studyMode === 'normal' ? this.selected : this.selected.slice(0, 1);
+    for (const id of targetIds) {
       const view = this.views.find((v) => v.id === id);
       if (!view) continue;
       let capture = captures.library.latestCapture(id);
+      if (capture && !captures.isFresh(capture, view)) capture = undefined;
       let blob = capture ? await captures.library.blob(capture.id) : null;
       if (!capture || !blob) {
         capture = await captures.capture(id, 'HD'); // queda en la biblioteca como origen
         blob = await captures.blob(capture);
       }
+      let semantic: { data: string; width: number; height: number } | undefined;
+      if (this.keepGeometry && this.includeLegend && this.semanticLegend(id)) {
+        try {
+          const map = await captures.captureSemantic(id);
+          semantic = {
+            data: await blobToBase64(map.blob),
+            width: map.width,
+            height: map.height,
+          };
+        } catch {
+          // Si el pase semántico falla (p. ej. memoria GPU), continúa solo con la captura RGB.
+        }
+      }
+
+      if (this.studyMode === 'solar') {
+        for (const variant of SOLAR_STUDY_VARIANTS) {
+          const shot = await captures.captureAtHour(id, variant.hour ?? 12);
+          const ref = await referenceImage(shot.blob, shot.width, shot.height);
+          prepared.push({
+            view,
+            capture,
+            sent: {
+              data: await blobToBase64(ref.blob),
+              width: ref.width,
+              height: ref.height,
+            },
+            ...(semantic ? { semantic } : {}),
+            variantLabel: variant.label,
+            variantSuffix: variant.promptSuffix,
+          });
+        }
+        continue;
+      }
+
       const reference = await referenceImage(blob, capture.width, capture.height);
+      const sent = {
+        data: await blobToBase64(reference.blob),
+        width: reference.width,
+        height: reference.height,
+      };
+      if (this.studyMode === 'materials') {
+        for (const variant of MATERIAL_STUDY_VARIANTS) {
+          prepared.push({
+            view,
+            capture,
+            sent,
+            ...(semantic ? { semantic } : {}),
+            variantLabel: variant.label,
+            variantSuffix: variant.promptSuffix,
+          });
+        }
+        continue;
+      }
+
       prepared.push({
         view,
         capture,
-        sent: {
-          data: await blobToBase64(reference.blob),
-          width: reference.width,
-          height: reference.height,
-        },
+        sent,
+        ...(semantic ? { semantic } : {}),
       });
     }
     if (prepared.length === 0) throw new Error('Las vistas elegidas ya no existen.');
@@ -341,11 +469,57 @@ export class GenerateDialog {
     return layerLegend(layers);
   }
 
-  private composedPrompt(viewId = this.selected[0]): string {
+  /** Leyenda de colores planos del mapa semántico para una vista. */
+  private semanticLegend(viewId = this.selected[0]): string | null {
+    const view = this.views.find((v) => v.id === viewId);
+    const layers = [...this.actions.ctx.app.layers.layers.values()].map((info) => ({
+      kind: info.kind,
+      visible: view?.layers[info.name]?.visible ?? true,
+    }));
+    return semanticColorLegend(layers);
+  }
+
+  /** Hechos reales del modelo 3D y de la vista (cámara, plantas/alturas, sol). */
+  private sceneContext(viewId = this.selected[0]): string | null {
+    const view = this.views.find((v) => v.id === viewId);
+    if (!view) return null;
+    const floors: number[] = [];
+    const heights: number[] = [];
+    for (const info of this.actions.ctx.app.layers.layers.values()) {
+      if (info.kind !== 'building') continue;
+      if (view.layers[info.name]?.visible === false) continue;
+      for (const node of info.nodes) {
+        const objects = (
+          node.userData as { objects?: { floors?: number[]; height?: number[] } } | undefined
+        )?.objects;
+        if (Array.isArray(objects?.floors)) floors.push(...objects.floors);
+        if (Array.isArray(objects?.height)) heights.push(...objects.height);
+      }
+    }
+    const cameraHeightM = Math.max(0, view.camera.position[1] - view.camera.target[1]);
+    return sceneContextSummary({
+      cameraType: view.camera.type,
+      cameraHeightM,
+      sunMode: view.sun.mode,
+      sunIsoDate: view.sun.isoDate,
+      sunElevationDeg: view.sun.elevationDeg,
+      buildingFloors: floors,
+      buildingHeightsM: heights,
+    });
+  }
+
+  private composedPrompt(viewId = this.selected[0], variantSuffix?: string): string {
+    const baseText = variantSuffix ? applyVariantPrompt(this.prompt, variantSuffix) : this.prompt;
+    const legendParts = this.includeLegend
+      ? [this.legend(viewId), this.keepGeometry ? this.semanticLegend(viewId) : null].filter(
+          (p): p is string => Boolean(p),
+        )
+      : [];
     return finalPrompt(
-      this.prompt,
+      baseText,
       this.keepGeometry,
-      this.includeLegend ? this.legend(viewId) : null,
+      legendParts.length > 0 ? legendParts.join('\n\n') : null,
+      this.includeLegend ? this.sceneContext(viewId) : null,
     );
   }
 
@@ -361,10 +535,12 @@ export class GenerateDialog {
     this.render();
     try {
       const sources = await this.prepareSources();
-      // Claude ve las mismas capturas: la leyenda le dice qué es cada cosa
-      const legend = this.includeLegend ? this.legend() : null;
+      // Claude ve las mismas capturas, la leyenda de capas y los hechos reales del proyecto 3D
+      const context = this.includeLegend
+        ? [this.sceneContext(), this.legend()].filter((p): p is string => Boolean(p)).join('\n\n')
+        : '';
       this.suggestion = await this.client.suggest(
-        legend ? `${this.prompt.trim()}\n\n${legend}`.trim() : this.prompt,
+        context ? `${this.prompt.trim()}\n\n${context}`.trim() : this.prompt,
         sources.map((source) => ({ data: source.sent.data })),
       );
     } catch (error) {
@@ -380,8 +556,13 @@ export class GenerateDialog {
   private async generate(): Promise<void> {
     if (this.phase === 'running') return; // un segundo clic no lanza otra solicitud
     const provider = this.providerInfo();
-    const batches = generationBatches(this.sources, this.perView);
+    const batches = generationBatches(
+      this.sources,
+      this.studyMode !== 'normal' ? true : this.perView,
+    );
     if (!provider || batches.length === 0) return;
+    const useBatchAnchor =
+      this.studyMode === 'solar' || (this.studyMode === 'normal' && this.consistentBatch);
     if (this.results.length > batches.length) this.results = [];
     this.phase = 'running';
     this.error = null;
@@ -394,20 +575,50 @@ export class GenerateDialog {
     this.render();
     try {
       // En serie, una solicitud por tanda; las imágenes ya guardadas no se vuelven a pedir
+      let batchStyleData: string | null = this.styleAnchor?.data ?? null;
+      if (!batchStyleData && useBatchAnchor && batches.length > 1 && this.results[0]) {
+        try {
+          const firstBlob = await this.actions.ctx.captures.blob(this.results[0]);
+          const ref = await referenceImage(
+            firstBlob,
+            this.results[0].width,
+            this.results[0].height,
+          );
+          batchStyleData = await blobToBase64(ref.blob);
+        } catch {
+          batchStyleData = null;
+        }
+      }
       for (let index = this.results.length; index < batches.length; index++) {
         const group = batches[index]!;
         const lead = group[0]!;
-        const prompt = this.composedPrompt(lead.view.id);
+        const prompt = this.composedPrompt(lead.view.id, lead.variantSuffix);
         this.current = index;
         this.job = null;
         this.renderProgress();
+        const images: { data: string; role?: ReferenceRole }[] = group.map((source) => ({
+          data: source.sent.data,
+          role: 'view',
+        }));
+        if (
+          group.length === 1 &&
+          lead.semantic &&
+          this.keepGeometry &&
+          this.includeLegend &&
+          images.length < this.maxReferences
+        ) {
+          images.push({ data: lead.semantic.data, role: 'semantic' });
+        }
+        if (batchStyleData && images.length < this.maxReferences) {
+          images.push({ data: batchStyleData, role: 'style' });
+        }
         const { job, blob } = await this.client.generate(
           {
             provider: this.provider,
             model: this.model.trim(),
             prompt,
             target: this.target,
-            images: group.map((source) => ({ data: source.sent.data })),
+            images,
             requestId: batches.length > 1 ? `${this.requestId}-${index + 1}` : this.requestId,
           },
           {
@@ -418,16 +629,26 @@ export class GenerateDialog {
             },
           },
         );
-        this.results.push(
-          await this.actions.ctx.captures.storeGenerated({
-            view: lead.view,
-            blob,
-            job,
-            prompt,
-            providerName: provider.name,
-            sources: group.map((source) => source.capture),
-          }),
-        );
+        const storedView = lead.variantLabel
+          ? { ...lead.view, name: `${lead.view.name} · ${lead.variantLabel}` }
+          : lead.view;
+        const stored = await this.actions.ctx.captures.storeGenerated({
+          view: storedView,
+          blob,
+          job,
+          prompt,
+          providerName: provider.name,
+          sources: group.map((source) => source.capture),
+        });
+        this.results.push(stored);
+        if (!batchStyleData && useBatchAnchor && batches.length > 1 && index === 0) {
+          try {
+            const ref = await referenceImage(blob, stored.width, stored.height);
+            batchStyleData = await blobToBase64(ref.blob);
+          } catch {
+            batchStyleData = null;
+          }
+        }
       }
       this.phase = 'done';
       this.requestId = crypto.randomUUID();
@@ -516,7 +737,9 @@ export class GenerateDialog {
             h('span', {
               class: 'mono muted',
               textContent: capture
-                ? `captura ${capture.width}×${capture.height}`
+                ? this.actions.ctx.captures.isFresh(capture, view)
+                  ? `captura ${capture.width}×${capture.height}`
+                  : 'se recapturará en HD (el modelo o la vista cambió)'
                 : 'se capturará en HD al revisar',
             }),
           ),
@@ -728,6 +951,7 @@ export class GenerateDialog {
     }
     const plan = this.plan();
     let modeBox: HTMLElement | null = null;
+    let consistencyBox: HTMLElement | null = null;
     if (this.selected.length > 1) {
       const perView = h('input', { type: 'checkbox', checked: this.perView });
       perView.addEventListener('change', () => {
@@ -743,14 +967,150 @@ export class GenerateDialog {
           textContent: `Una imagen por vista: ${this.selected.length} generaciones con el mismo prompt (cada una puede tener coste).`,
         }),
       );
+      if (this.perView && !this.styleAnchor) {
+        const consistent = h('input', { type: 'checkbox', checked: this.consistentBatch });
+        consistent.addEventListener('change', () => {
+          this.consistentBatch = consistent.checked;
+          this.touched();
+        });
+        consistencyBox = h(
+          'label',
+          { class: 'generate-check' },
+          consistent,
+          h('span', {
+            textContent:
+              'Mantener coherencia entre vistas: usa el render de la primera vista como referencia de materiales y estilo para las siguientes.',
+          }),
+        );
+      }
+    }
+    const styleInput = h('input', {
+      type: 'file',
+      attrs: {
+        accept: 'image/png,image/jpeg,image/webp',
+        hidden: 'true',
+        'aria-label': 'Subir foto de referencia de estilo o materiales',
+      },
+    });
+    styleInput.addEventListener('change', () => {
+      const file = styleInput.files?.[0];
+      styleInput.value = '';
+      if (file) void this.loadExternalStyle(file);
+    });
+    const styleBanner = this.styleAnchor
+      ? h(
+          'div',
+          { class: 'generate-suggestion' },
+          h(
+            'div',
+            { class: 'mat-row-actions' },
+            this.styleAnchor.thumbnail.startsWith('data:image/')
+              ? h('img', {
+                  src: this.styleAnchor.thumbnail,
+                  alt: '',
+                  attrs: { style: 'width:56px;height:40px;object-fit:cover;border-radius:4px;' },
+                })
+              : null,
+            h(
+              'div',
+              {},
+              h('strong', {
+                textContent:
+                  this.styleAnchor.source === 'external'
+                    ? `Moodboard externo: ${this.styleAnchor.label}`
+                    : `Referencia de estilo activa: ${this.styleAnchor.label}`,
+              }),
+              this.note(
+                'Se usará su lenguaje arquitectónico, materiales e iluminación respetando la geometría de cada vista elegida.',
+              ),
+            ),
+          ),
+          h(
+            'div',
+            { class: 'mat-row-actions' },
+            button({
+              label: 'Cambiar foto',
+              icon: 'image',
+              variant: 'ghost',
+              size: 'sm',
+              onClick: () => styleInput.click(),
+            }),
+            button({
+              label: 'Quitar referencia',
+              variant: 'ghost',
+              size: 'sm',
+              onClick: () => {
+                this.styleAnchor = null;
+                this.touched();
+                this.render();
+              },
+            }),
+          ),
+          styleInput,
+        )
+      : h(
+          'div',
+          { class: 'mat-row-actions' },
+          button({
+            label: 'Subir foto de referencia / moodboard (opcional)',
+            icon: 'image',
+            variant: 'ghost',
+            size: 'sm',
+            title:
+              'Sube una foto de fachada, edificio o materiales (PNG/JPG/WebP) para que Gemini aplique ese lenguaje respetando tu geometría 3D.',
+            onClick: () => styleInput.click(),
+          }),
+          styleInput,
+        );
+
+    const studyBar = h('div', { class: 'generate-categories', attrs: { role: 'radiogroup' } });
+    for (const [mode, label, hint] of [
+      ['normal', 'Normal', 'Genera según las vistas marcadas'],
+      [
+        'solar',
+        'Estudio solar (4 horas)',
+        'Mueve el sol real del 3D (09:30, 13:30, 18:30 y 20:30) manteniendo el mismo edificio',
+      ],
+      [
+        'materials',
+        '3 propuestas materiales',
+        'Genera 3 paletas arquitectónicas distintas (piedra+madera, hormigón+vidrio, ladrillo claro) sobre el mismo encuadre',
+      ],
+    ] as const) {
+      const btn = button({
+        label,
+        title: hint,
+        variant: 'ghost',
+        size: 'sm',
+        onClick: () => {
+          this.studyMode = mode;
+          this.touched();
+          this.render();
+        },
+      });
+      btn.setAttribute('aria-pressed', String(this.studyMode === mode));
+      btn.classList.toggle('is-active', this.studyMode === mode);
+      studyBar.append(btn);
     }
 
     this.body.replaceChildren(
       this.step(
         '1',
         `Vistas de origen (hasta ${max})`,
+        studyBar,
+        this.studyMode === 'solar'
+          ? this.note(
+              'Estudio solar en 1 clic: usa la primera vista elegida y genera 4 renders con sombras reales de Mañana (09:30), Mediodía (13:30), Atardecer (18:30) y Hora azul (20:30).',
+            )
+          : this.studyMode === 'materials'
+            ? this.note(
+                '3 propuestas materiales en 1 clic: usa la primera vista elegida y genera Piedra caliza + madera, Hormigón visto + vidrio y Ladrillo claro mediterráneo.',
+              )
+            : null,
         viewList,
-        modeBox,
+        this.studyMode === 'normal' ? modeBox : null,
+        this.studyMode === 'normal' ? consistencyBox : null,
+        styleBanner,
         this.note(
           this.batched
             ? 'Cada vista se envía por separado y genera su propia imagen, con su proporción.'
@@ -779,7 +1139,9 @@ export class GenerateDialog {
           'label',
           { class: 'generate-check' },
           keep,
-          h('span', { textContent: `Añadir al final: «${FIDELITY_SENTENCE}»` }),
+          h('span', {
+            textContent: `Priorizar fidelidad al proyecto (al inicio): «${FIDELITY_SENTENCE}»`,
+          }),
         ),
         h('div', { class: 'mat-row-actions' }, assistButton),
         suggestionBox,
@@ -854,7 +1216,7 @@ export class GenerateDialog {
           h('img', { src: source.capture.thumbnail, alt: '' }),
           h('figcaption', {
             class: 'mono',
-            textContent: `${source.view.name} · se envía a ${source.sent.width}×${source.sent.height}`,
+            textContent: `${source.variantLabel ? `${source.view.name} · ${source.variantLabel}` : source.view.name} · se envía a ${source.sent.width}×${source.sent.height}`,
           }),
         ),
       );
@@ -891,11 +1253,28 @@ export class GenerateDialog {
         }),
         h('pre', {
           class: 'generate-final',
-          textContent: this.composedPrompt(this.sources[0]?.view.id),
+          textContent: this.composedPrompt(
+            this.sources[0]?.view.id,
+            this.sources[0]?.variantSuffix,
+          ),
         }),
         batched && this.includeLegend
           ? this.note('En cada vista, la leyenda de capas se ajusta a las capas visibles en ella.')
           : null,
+        this.sources.some((s) => Boolean(s.semantic))
+          ? this.note(
+              'Fidelidad estricta: se adjunta automáticamente el mapa semántico de capas (colores planos por tipo) para que la IA no confunda edificios, viales, vegetación ni terreno.',
+            )
+          : null,
+        this.styleAnchor
+          ? this.note(
+              `Coherencia visual: se adjunta «${this.styleAnchor.label}» como referencia de estilo y materiales.`,
+            )
+          : batched && this.consistentBatch
+            ? this.note(
+                'Coherencia multivista: la primera imagen generada se usará automáticamente como referencia de materiales y estilo para las siguientes vistas.',
+              )
+            : null,
         batched && this.results.length > 0
           ? this.note(
               `Ya hay ${this.results.length} de ${this.sources.length} guardadas: se generan solo las restantes.`,
@@ -996,6 +1375,18 @@ export class GenerateDialog {
           h('dd', { class: 'mono', textContent: image.requested?.label ?? '—' }),
           h('dt', { textContent: 'Archivo' }),
           h('dd', { class: 'mono', textContent: image.filename }),
+          ...(image.fidelity
+            ? [
+                h('dt', { textContent: 'Fidelidad 3D' }),
+                h('dd', {
+                  class: 'mono',
+                  textContent:
+                    image.fidelity.level === 'low'
+                      ? `${image.fidelity.score}% (revisar aristas en Comparar)`
+                      : `${image.fidelity.score}% (${image.fidelity.level === 'high' ? 'alta' : 'media'})`,
+                }),
+              ]
+            : []),
         ),
         smaller
           ? this.note(

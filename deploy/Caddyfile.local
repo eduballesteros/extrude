@@ -28,6 +28,12 @@ http://localhost:8080, http://127.0.0.1:8080 {
     }
     handle {
         root * /srv
+        # Los módulos de /assets llevan hash: inmutables. Las páginas se revalidan siempre,
+        # para que tras una actualización no quede un main.js viejo pidiendo chunks borrados.
+        @hashed path /assets/*
+        header @hashed Cache-Control "public, max-age=31536000, immutable"
+        @pages path / /index.html /guia.html
+        header @pages Cache-Control no-cache
         file_server
     }
 }

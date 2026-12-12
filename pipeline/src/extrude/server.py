@@ -41,6 +41,11 @@ Solo librería estándar. Pensado para uso local (escucha en 127.0.0.1 por defec
   POST /api/images/generate            → 202: una llamada al proveedor en segundo plano
   GET  /api/images/jobs/<id>[/file]    → estado de la generación / archivo recibido
   POST /api/images/jobs/<id>/cancel    → deja de esperar y descarta el resultado
+  GET  /api/videos/providers           → proveedores de vídeo (Veo; sin claves), límites
+  POST /api/videos/generate            → 202: una llamada a Veo en segundo plano (1 o 2
+                                         fotogramas: animar un render o transición)
+  GET  /api/videos/jobs/<id>[/file]    → estado del vídeo / MP4 recibido
+  POST /api/videos/jobs/<id>/cancel    → deja de esperar y descarta el resultado
 
 Seguridad: el archivo subido se guarda con nombre fijo (solo se usa su extensión), con límite
 de tamaño; los ids de trabajo y los nombres de archivo se validan con una lista blanca (sin
@@ -113,6 +118,7 @@ from extrude.materials_service import (
 from extrude.node_tools import Compression
 from extrude.project_edit import apply_edit, parse_apply
 from extrude.project_state import LOCK
+from extrude.video_gen import VideoService, default_video_providers
 
 DEFAULT_PORT = 8765
 DEFAULT_MAX_MB = 500
@@ -160,6 +166,8 @@ AI_PATH = re.compile(
 MAX_AI_BODY = 2 * 1024 * 1024
 MAX_IMAGE_BODY = 72 * 1024 * 1024  # hasta 4 capturas de 12 MB en Base64
 IMAGE_JOB_PATH = re.compile(r"^/api/images/jobs/([0-9a-f]{32})(/file|/cancel)?$")
+MAX_VIDEO_BODY = 34 * 1024 * 1024  # fotograma inicial y final de 12 MB en Base64
+VIDEO_JOB_PATH = re.compile(r"^/api/videos/jobs/([0-9a-f]{32})(/file|/cancel)?$")
 JOB_META = "job.json"
 JOB_RESULT = "result.json"
 # Resultado anterior a la última reconversión (un nivel), para poder recuperarlo
@@ -989,17 +997,26 @@ class UploadSlots:
                 self._active.pop(key, None)
 
 
+def _simulated(images: ImageService) -> bool:
+    """`--ai-simulated` llega al servicio de imágenes: el de vídeo sigue la misma elección."""
+    return any(p.simulated for p in images.providers.values())
+
+
 def make_handler(
     settings: ServerSettings,
     store: JobStore,
     jobs: ConversionQueue | None = None,
     ai: AiService | None = None,
     images: ImageService | None = None,
+    videos: VideoService | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     work = jobs or ConversionQueue(store)
     uploads = UploadSlots(MAX_UPLOADS_PER_CLIENT)
     assistant = ai or AiService()
     gallery = images or ImageService(settings.jobs_dir / "_images")
+    reels = videos or VideoService(
+        settings.jobs_dir / "_videos", default_video_providers(_simulated(gallery))
+    )
 
     class Handler(BaseHTTPRequestHandler):
         server_version = f"extrude/{__version__}"
@@ -1420,7 +1437,7 @@ def make_handler(
                 return True
             asking = method == "POST" and (
                 path.endswith("/ai/propose")
-                or path in ("/api/images/generate", "/api/images/suggest")
+                or path in ("/api/images/generate", "/api/images/suggest", "/api/videos/generate")
             )
             if asking and not shared.ai_calls.allow(user):
                 self.close_connection = True
@@ -1697,6 +1714,35 @@ def make_handler(
             except ImageError as exc:
                 self._image_error(exc)
 
+        # --- generación de vídeo ---------------------------------------------
+        def _video_get(self, job_id: str, tail: str | None) -> None:
+            try:
+                if tail == "/file":
+                    data, mime = reels.file(job_id, self._image_owner())
+                    self._bytes(data, mime)
+                elif tail is None:
+                    self._json(HTTPStatus.OK, reels.get(job_id, self._image_owner()).as_dict())
+                else:
+                    self._error(HTTPStatus.NOT_FOUND, "Ruta desconocida.", "Revisa la URL.")
+            except ImageError as exc:
+                self._image_error(exc)
+
+        def _video_post(self, path: str) -> None:
+            job = VIDEO_JOB_PATH.match(path)
+            limit = MAX_VIDEO_BODY if path == "/api/videos/generate" else 64 * 1024
+            body = self._json_body(limit)
+            if body is None:
+                return
+            try:
+                if job and job.group(2) == "/cancel":
+                    self._json(HTTPStatus.OK, reels.cancel(job.group(1), self._image_owner()))
+                elif path == "/api/videos/generate":
+                    self._json(HTTPStatus.ACCEPTED, reels.start(body, self._image_owner()))
+                else:
+                    self._error(HTTPStatus.NOT_FOUND, "Ruta desconocida.", "Revisa la URL.")
+            except ImageError as exc:
+                self._image_error(exc)
+
         def do_OPTIONS(self) -> None:
             if self._forbidden_host():
                 return
@@ -1761,6 +1807,13 @@ def make_handler(
                 return
             if parts == ["api", "images", "providers"]:
                 self._json(HTTPStatus.OK, gallery.providers_payload())
+                return
+            if parts == ["api", "videos", "providers"]:
+                self._json(HTTPStatus.OK, reels.providers_payload())
+                return
+            video_job = VIDEO_JOB_PATH.match(urlparse(self.path).path)
+            if video_job:
+                self._video_get(video_job.group(1), video_job.group(2))
                 return
             image_job = IMAGE_JOB_PATH.match(urlparse(self.path).path)
             if image_job:
@@ -1847,6 +1900,9 @@ def make_handler(
                 return
             if url.path.startswith("/api/images/"):
                 self._image_post(url.path)
+                return
+            if url.path.startswith("/api/videos/"):
+                self._video_post(url.path)
                 return
             reconvert = JOB_PATH.match(url.path)
             if reconvert and reconvert.group(2) == "reconvert":
@@ -1987,6 +2043,7 @@ def create_server(
     ai: AiService | None = None,
     shared: SharedMode | None = None,
     images: ImageService | None = None,
+    videos: VideoService | None = None,
     allowed_hosts: tuple[str, ...] = (),
     trust_forwarded: bool = False,
 ) -> ThreadingHTTPServer:
@@ -2015,9 +2072,9 @@ def create_server(
                 shared.access.grant_owner(job_id, user)
 
         store.on_create = owner
-    handler = make_handler(
-        settings, store, ConversionQueue(store), ai, images or ImageService(root / "_images")
-    )
+    gallery = images or ImageService(root / "_images")
+    reels = videos or VideoService(root / "_videos", default_video_providers(_simulated(gallery)))
+    handler = make_handler(settings, store, ConversionQueue(store), ai, gallery, reels)
     try:
         return BoundedHTTPServer((host, port), handler)
     except OSError as exc:

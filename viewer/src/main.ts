@@ -30,6 +30,7 @@ import { ConversionDestination } from './convert/destination';
 import { type LoadedModel, ModelDownloadError } from './scene/loader';
 import { FrameOverlay } from './ui/frameOverlay';
 import type { GenerateDialog } from './ui/generateDialog';
+import type { VideoDialog } from './ui/videoDialog';
 import { LibraryActions, LibraryDialog } from './ui/imageLibrary';
 import { Inspector } from './ui/inspector';
 import { MaterialsPanel } from './ui/materialsPanel';
@@ -104,10 +105,36 @@ const libraryActions: LibraryActions = new LibraryActions({
     loadGenerateDialog()
       .then((dialog) => dialog.open(viewId))
       .catch((error: unknown) =>
+        app.notify(
+          isStaleChunkError(error)
+            ? 'Extrude se ha actualizado mientras la página estaba abierta: guarda tu trabajo y recarga (Ctrl+F5) para abrir la generación de imágenes.'
+            : `No se pudo abrir la generación de imágenes: ${String(error)}`,
+          'error',
+        ),
+      );
+  },
+  useAsStyle: (image) => {
+    loadGenerateDialog()
+      .then((dialog) => void dialog.openWithStyle(image))
+      .catch((error: unknown) =>
         app.notify(`No se pudo abrir la generación de imágenes: ${String(error)}`, 'error'),
       );
   },
+  video: (startImage) => {
+    loadVideoDialog()
+      .then((dialog) => dialog.open(startImage))
+      .catch((error: unknown) =>
+        app.notify(`No se pudo abrir el diálogo de vídeo: ${String(error)}`, 'error'),
+      );
+  },
 });
+// Un main.js anterior a una actualización pide chunks con un hash que el servidor ya no tiene
+function isStaleChunkError(error: unknown): boolean {
+  return (
+    error instanceof TypeError &&
+    /dynamically imported module|Importing a module script failed/i.test(error.message)
+  );
+}
 // El diálogo de generación con IA se descarga la primera vez que se abre (no en el arranque)
 let generateDialog: Promise<GenerateDialog> | null = null;
 function loadGenerateDialog(): Promise<GenerateDialog> {
@@ -122,6 +149,17 @@ function loadGenerateDialog(): Promise<GenerateDialog> {
     generateDialog = null; // reintentar en el siguiente clic (p. ej. tras perder la conexión)
   });
   return generateDialog;
+}
+let videoDialog: Promise<VideoDialog> | null = null;
+function loadVideoDialog(): Promise<VideoDialog> {
+  videoDialog ??= Promise.all([import('./ui/videoDialog'), import('./library/video')]).then(
+    ([ui, video]) =>
+      new ui.VideoDialog(libraryActions, new video.VideoGenClient(destination.server)),
+  );
+  videoDialog.catch(() => {
+    videoDialog = null;
+  });
+  return videoDialog;
 }
 const libraryDialog = new LibraryDialog(libraryActions);
 

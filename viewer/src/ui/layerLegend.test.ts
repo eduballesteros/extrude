@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { semanticColorLegend } from '../scene/semanticPass';
 import { FIDELITY_SENTENCE, finalPrompt } from './generateDialog';
-import { layerLegend } from './layerLegend';
+import { layerLegend, sceneContextSummary } from './layerLegend';
 
 const layer = (name: string, kind: string, visible = true) => ({ name, kind, visible });
 
@@ -37,6 +38,38 @@ describe('leyenda de capas para la IA', () => {
     expect(layerLegend([])).toBeNull();
   });
 
+  it('incluye elementos de fachada y de entorno creados con IA', () => {
+    const legend = layerLegend([layer('VENTANAS', 'facade_element'), layer('ENTORNO', 'site')])!;
+    expect(legend).toContain('elementos de fachada');
+    expect(legend).toContain('elementos de entorno');
+  });
+
+  it('resume hechos reales del modelo 3D (cámara, plantas/alturas y sol)', () => {
+    const summary = sceneContextSummary({
+      cameraType: 'perspective',
+      cameraHeightM: 1.7,
+      sunMode: 'datetime',
+      sunIsoDate: '2026-06-21T17:30:00',
+      buildingFloors: [3, 5, 4],
+      buildingHeightsM: [9.5, 16.2, 12.0],
+    })!;
+    expect(summary).toContain('altura de peatón');
+    expect(summary).toContain('de 3 a 5 plantas (10–16 m)');
+    expect(summary).toContain('17:30');
+  });
+
+  it('genera la leyenda de colores del mapa semántico solo para capas visibles', () => {
+    const sem = semanticColorLegend([
+      { kind: 'building', visible: true },
+      { kind: 'road', visible: true },
+      { kind: 'water', visible: false },
+    ])!;
+    expect(sem).toContain('rojo = edificios');
+    expect(sem).toContain('gris oscuro = viales');
+    expect(sem).not.toContain('azul');
+    expect(semanticColorLegend([{ kind: 'unknown', visible: true }])).toBeNull();
+  });
+
   it('cita como mucho cuatro capas por tipo', () => {
     const many = ['A', 'B', 'C', 'D', 'E', 'F'].map((n) => layer(`EDIF_${n}`, 'building'));
     expect(layerLegend(many)).toContain('(capas EDIF A, EDIF B, EDIF C, EDIF D y 2 más)');
@@ -44,12 +77,12 @@ describe('leyenda de capas para la IA', () => {
 });
 
 describe('prompt que se envía', () => {
-  it('añade la leyenda entre el texto y la frase de fidelidad', () => {
-    expect(finalPrompt('Render', true, 'Leyenda: x.')).toBe(
-      `Render\n\nLeyenda: x.\n\n${FIDELITY_SENTENCE}`,
+  it('prioriza la frase de fidelidad y el contexto/leyenda antes del texto artístico', () => {
+    expect(finalPrompt('Render', true, 'Leyenda: x.', 'Datos: y.')).toBe(
+      `${FIDELITY_SENTENCE}\n\nDatos: y.\n\nLeyenda: x.\n\nRender`,
     );
-    expect(finalPrompt('Render', false, 'Leyenda: x.')).toBe('Render\n\nLeyenda: x.');
-    expect(finalPrompt('Render', true)).toBe(`Render\n\n${FIDELITY_SENTENCE}`);
+    expect(finalPrompt('Render', false, 'Leyenda: x.')).toBe('Leyenda: x.\n\nRender');
+    expect(finalPrompt('Render', true)).toBe(`${FIDELITY_SENTENCE}\n\nRender`);
   });
 
   it('sin texto del usuario no se añade nada', () => {

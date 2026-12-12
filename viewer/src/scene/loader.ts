@@ -2,6 +2,7 @@ import { Group, LoadingManager } from 'three';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { type GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { disposeObject } from './dispose';
 
 /** Metadatos que el pipeline escribe en `scene.extras` (ver docs/EXPORT_FORMATS.md). */
 export interface SceneExtras {
@@ -177,6 +178,12 @@ export class ModelDownloadError extends Error {
 }
 
 const DRACO_PATH = `${import.meta.env.BASE_URL}draco/`;
+let sharedDraco: DRACOLoader | null = null;
+
+function dracoLoader(): DRACOLoader {
+  sharedDraco ??= new DRACOLoader().setDecoderPath(DRACO_PATH);
+  return sharedDraco;
+}
 
 function createLoader(local = false): GLTFLoader {
   const manager = new LoadingManager();
@@ -189,8 +196,7 @@ function createLoader(local = false): GLTFLoader {
       }
       return url;
     });
-  const draco = new DRACOLoader().setDecoderPath(DRACO_PATH);
-  return new GLTFLoader(manager).setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder);
+  return new GLTFLoader(manager).setDRACOLoader(dracoLoader()).setMeshoptDecoder(MeshoptDecoder);
 }
 
 function resourceBase(url: string): string {
@@ -359,6 +365,7 @@ export async function loadFromManifest(
     }
   } catch (error) {
     controller.abort();
+    disposeObject(root);
     throw error;
   } finally {
     signal?.removeEventListener('abort', abort);

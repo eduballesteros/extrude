@@ -66,13 +66,15 @@ export interface GenerationJob {
   kind?: string;
 }
 
+export type ReferenceRole = 'view' | 'semantic' | 'style';
+
 export interface GenerationRequest {
   provider: string;
   model: string;
   prompt: string;
   target: Target;
-  /** Capturas de referencia en Base64 (PNG/JPEG/WebP). */
-  images: { data: string }[];
+  /** Capturas y pases auxiliares de referencia en Base64 (PNG/JPEG/WebP). */
+  images: { data: string; role?: ReferenceRole }[];
   requestId: string;
 }
 

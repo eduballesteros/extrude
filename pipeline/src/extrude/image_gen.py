@@ -131,15 +131,19 @@ def encode_png(width: int, height: int, rgb: bytes) -> bytes:
     )
 
 
+REFERENCE_ROLES = ("view", "semantic", "style")
+
+
 @dataclass(frozen=True)
 class Reference:
-    """Captura de una vista enviada como referencia."""
+    """Captura o pase auxiliar enviado como referencia (view | semantic | style)."""
 
     name: str
     mime: str
     data: bytes
     width: int
     height: int
+    role: str = "view"
 
 
 @dataclass(frozen=True)
@@ -290,9 +294,17 @@ class OpenAIImageProvider:
             api_key=_env("OPENAI_API_KEY"), max_retries=0, timeout=TIMEOUT_S, base_url=self.base_url
         )
         images = [(r.name, r.data, r.mime) for r in references]
+        extra: dict[str, Any] = {}
+        if model.startswith("gpt-image-"):
+            extra["input_fidelity"] = "high"
         try:
             response = client.images.edit(
-                model=model, image=images, prompt=prompt, size=plan.params["size"], n=1
+                model=model,
+                image=images,
+                prompt=prompt,
+                size=plan.params["size"],
+                n=1,
+                **extra,
             )
         except openai.APITimeoutError as exc:
             raise ProviderError("timeout", f"{self.name} no respondió a tiempo.", RETRY) from exc
@@ -337,6 +349,19 @@ GEMINI_IMAGE_MODELS = ("gemini-3.1-flash-image-preview", "gemini-3-pro-image-pre
 GEMINI_ASPECTS = ("1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "5:4", "4:5", "21:9")
 GEMINI_TIERS = {"1K": 1024, "2K": 2048, "4K": 4096}
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+GEMINI_TEMPERATURE = 0.25
+GEMINI_SYSTEM_INSTRUCTION = (
+    "Eres un motor profesional de visualización arquitectónica para estudios de arquitectura. "
+    "Recibes una o varias capturas de un modelo 3D real del proyecto. Tu prioridad absoluta es "
+    "la FIDELIDAD AL PROYECTO: conserva exactamente el encuadre, la posición de cámara, las "
+    "verticales, la silueta, la huella, la altura, el número de plantas, los patios, los "
+    "retranqueos, las cubiertas, el trazado de viales y la topografía de la imagen principal. "
+    "Nunca añadas, elimines, fusiones, dividas ni muevas edificios ni alteres su altura. "
+    "Transforma las superficies en arquitectura construida, fotorrealista y creíble (fachadas "
+    "completas con huecos proporcionados a la escala del volumen, materiales reales, vegetación, "
+    "vida urbana e iluminación coherente con las sombras de la escena), sin texto ni marcas de "
+    "agua."
+)
 
 
 def _ratio(text: str) -> float:
@@ -389,15 +414,57 @@ class GeminiImageProvider:
     def generate(
         self, model: str, prompt: str, references: list[Reference], plan: SizePlan
     ) -> Generated:
-        parts: list[dict[str, Any]] = [{"text": prompt}]
-        parts += [
-            {"inlineData": {"mimeType": r.mime, "data": base64.b64encode(r.data).decode("ascii")}}
-            for r in references
-        ]
+        parts: list[dict[str, Any]] = []
+        view_count = sum(1 for r in references if r.role == "view")
+        view_idx = 0
+        for ref in references:
+            if ref.role == "semantic":
+                label = (
+                    "Mapa semántico de capas de la vista principal (mismo encuadre píxel a "
+                    "píxel: usa estos colores planos exclusivamente para distinguir qué es "
+                    "edificio, vial, vegetación, agua, terreno, fachada o mobiliario; NUNCA "
+                    "copies estos colores planos al render final):"
+                )
+            elif ref.role == "style":
+                label = (
+                    "Referencia de estilo y materiales de otra vista ya aprobada del MISMO "
+                    "proyecto (reproduce su lenguaje arquitectónico, paleta de materiales, "
+                    "carpinterías, vegetación e iluminación, respetando SIEMPRE la geometría "
+                    "y el encuadre de la vista principal del proyecto 3D):"
+                )
+            else:
+                view_idx += 1
+                if view_count <= 1:
+                    label = (
+                        "Imagen de referencia del proyecto 3D (conserva exactamente su encuadre, "
+                        "cámara, volumetría, alturas, viales y relaciones espaciales):"
+                    )
+                elif view_idx == 1:
+                    label = (
+                        "Imagen 1 — Vista principal del proyecto 3D (conserva exactamente este "
+                        "encuadre, cámara, volumetría y relaciones espaciales):"
+                    )
+                else:
+                    label = (
+                        f"Imagen {view_idx} — Vista adicional del mismo proyecto (solo contexto "
+                        "espacial y coherencia de conjunto):"
+                    )
+            parts.append({"text": label})
+            parts.append(
+                {
+                    "inlineData": {
+                        "mimeType": ref.mime,
+                        "data": base64.b64encode(ref.data).decode("ascii"),
+                    }
+                }
+            )
+        parts.append({"text": prompt})
         body = json.dumps(
             {
+                "systemInstruction": {"parts": [{"text": GEMINI_SYSTEM_INSTRUCTION}]},
                 "contents": [{"role": "user", "parts": parts}],
                 "generationConfig": {
+                    "temperature": GEMINI_TEMPERATURE,
                     "responseModalities": ["TEXT", "IMAGE"],
                     "imageConfig": dict(plan.params),
                 },
@@ -528,25 +595,29 @@ Ayudas a un arquitecto a redactar el prompt para un generador que recibirá como
 mismas capturas de un modelo 3D de volúmenes que ves tú. El generador debe convertir la \
 captura en una visualización arquitectónica fotorrealista y creíble.
 
-Recibes las capturas y el borrador del usuario (puede estar vacío). Devuelve únicamente el \
-prompt mejorado, en el idioma del borrador (español si está vacío), listo para pegar: sin \
-saludos, explicaciones, comillas ni formato Markdown.
+Recibes las capturas, el borrador del usuario (puede estar vacío) y opcionalmente datos \
+reales del modelo 3D (alturas, número de plantas, tipo de cámara, sol/hora y leyenda de capas). \
+Devuelve únicamente el prompt mejorado, en el idioma del borrador (español si está vacío), listo \
+para pegar: sin saludos, explicaciones, comillas ni formato Markdown.
 
 El prompt debe:
 - Empezar con una frase de rol para el generador (p. ej. «Actúa como visualizador \
 arquitectónico experto en renders fotorrealistas»); si el borrador ya empieza con un rol, \
 conserva ese.
+- Tratar cualquier dato real del modelo 3D recibido (plantas, alturas, punto de vista, luz \
+solar, capas) como verdad estricta: nunca contradigas el número de plantas, el encuadre de la \
+cámara ni la dirección de las sombras de la captura.
 - Conservar la intención y cada petición concreta del borrador; no inventes un programa ni \
 un estilo que el usuario no haya sugerido, salvo para concretar lo que dejó abierto.
-- Describir lo que se ve en la captura (punto de vista, número y disposición de volúmenes, \
-alturas relativas, viales, terreno) para que el generador lo mantenga.
-- Pedir expresamente que se conserven el encuadre, la cámara, la volumetría, la distribución \
-y las relaciones espaciales, y que no se añadan ni quiten edificios.
-- Pedir edificios completos y verosímiles: ventanas y carpinterías en todas las fachadas y \
-plantas, plantas bajas resueltas, cubiertas y remates acabados; nada de volúmenes lisos.
-- Concretar materiales, vegetación, luz, hora, clima, atmósfera y entorno de forma coherente \
-con el borrador, y una escala humana realista (personas y vida urbana proporcionadas) si \
-encaja con la escena.
+- Describir fielmente lo que se ve en la captura (punto de vista, disposición de volúmenes, \
+alturas relativas, viales, terreno) para que el generador lo mantenga intacto.
+- Pedir expresamente que se conserven con exactitud el encuadre, la cámara, las verticales, \
+la volumetría, las alturas y la distribución, sin añadir, quitar ni mover edificios.
+- Pedir edificios completos y verosímiles: ventanas y carpinterías proporcionadas a cada \
+planta en todas las fachadas, plantas bajas resueltas, cubiertas y remates acabados; nada de \
+volúmenes lisos.
+- Concretar materiales, vegetación, luz coherente con las sombras de la captura, clima, \
+atmósfera y entorno, y una escala humana realista si encaja con la escena.
 - Ocupar un solo párrafo de 100 a 180 palabras."""
 
 
@@ -709,7 +780,12 @@ def parse_references(raw: object) -> list[Reference]:
                 400, "invalid", "La referencia no es PNG, JPEG ni WebP.", "Vuelve a capturarla."
             ) from exc
         ext = MIME_EXT[mime]
-        references.append(Reference(f"vista-{index + 1}.{ext}", mime, data, width, height))
+        raw_role = item.get("role")
+        role = raw_role if isinstance(raw_role, str) and raw_role in REFERENCE_ROLES else "view"
+        prefix = {"view": "vista", "semantic": "mapa", "style": "estilo"}[role]
+        references.append(
+            Reference(f"{prefix}-{index + 1}.{ext}", mime, data, width, height, role)
+        )
     return references
 
 

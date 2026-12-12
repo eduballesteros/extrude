@@ -165,13 +165,13 @@ def test_both_providers_meet_the_same_contract(
         assert KEY in (headers.get("x-api-key", ""), headers.get("authorization", "")[7:])
         assert headers["anthropic-version"]
         assert sent["body"]["output_config"]["format"]["type"] == "json_schema"
-        assert sent["body"]["max_tokens"] == 2000
+        assert sent["body"]["max_tokens"] == 4000
         assert sent["body"]["model"] == "claude-opus-5-5"
     else:
         assert sent["path"] == "/v1/responses"
         assert sent["headers"]["authorization"] == f"Bearer {KEY}"
         assert sent["body"]["text"]["format"]["strict"] is True
-        assert sent["body"]["max_output_tokens"] == 2000
+        assert sent["body"]["max_output_tokens"] == 4000
         assert sent["body"]["store"] is False
     ask(svc, job)  # idéntica: caché
     assert len(state.requests) == 1
