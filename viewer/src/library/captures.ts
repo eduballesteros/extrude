@@ -4,6 +4,7 @@
  */
 import type { App } from '../app';
 import { download } from '../export/download';
+import type { MaskTarget } from '../scene/maskPass';
 import type { ViewManager } from '../views/viewManager';
 import type { SceneView } from '../views/viewState';
 import { computeFidelityScore, type FidelityMetrics, inspectImage, resizeImage } from './bitmap';
@@ -91,6 +92,21 @@ export class Captures {
     if (!view) throw new Error('Esa vista ya no existe.');
     const { width, height } = this.size(view, 'HD');
     const blob = await this.views.captureViewAtHour(viewId, width, height, hour);
+    return { blob, width, height };
+  }
+
+  /** Renderiza la máscara binaria de edición localizada (lado mayor ≤ 1024 px). */
+  async captureMask(
+    viewId: string,
+    target: MaskTarget,
+  ): Promise<{ blob: Blob; width: number; height: number }> {
+    const view = this.views.views.find((v) => v.id === viewId);
+    if (!view) throw new Error('Esa vista ya no existe.');
+    const hd = this.size(view, 'HD');
+    const scale = Math.min(1, 1024 / Math.max(hd.width, hd.height));
+    const width = Math.max(1, Math.round(hd.width * scale));
+    const height = Math.max(1, Math.round(hd.height * scale));
+    const blob = await this.views.captureMaskView(viewId, width, height, target);
     return { blob, width, height };
   }
 

@@ -3,6 +3,7 @@ import { sheetGrid } from '../export/sheet';
 import { lerpVec3, smoothstep, walkthroughDurationS } from '../export/walkthrough';
 import { edgeRecallScore, fidelityLevel } from '../library/bitmap';
 import { isCaptureFresh, viewSignature } from '../library/captures';
+import { maskPromptInstruction, maskTargetsForView } from '../scene/maskPass';
 import { defaultState } from '../state';
 import { createView } from '../views/viewState';
 import { generationBatches, openingSelection } from './generateDialog';
@@ -131,5 +132,21 @@ describe('estudios de variantes en 1 clic y lámina A3', () => {
     expect(lerpVec3([0, 10, 0], [10, 20, -10], 0.5)).toEqual([5, 15, -5]);
     expect(walkthroughDurationS(3, 2, 3.0, 2.0)).toBe(10.8);
     expect(walkthroughDurationS(0, 0)).toBe(0);
+  });
+
+  it('construye objetivos de máscara 3D (cielo, tipos y capas) e instrucción estricta', () => {
+    const targets = maskTargetsForView([
+      { name: '_EDIF_NORTE', kind: 'building', visible: true },
+      { name: 'VIALES', kind: 'road', visible: true },
+      { name: 'OCULTA', kind: 'water', visible: false },
+    ]);
+    expect(targets[0]).toEqual({ type: 'sky', label: 'Cielo y fondo' });
+    expect(targets.some((t) => t.type === 'kind' && t.kind === 'building')).toBe(true);
+    expect(targets.some((t) => t.type === 'layer' && t.name === '_EDIF_NORTE')).toBe(true);
+    expect(targets.some((t) => t.type === 'layer' && t.name === 'OCULTA')).toBe(false);
+    const prompt = maskPromptInstruction('Todos los edificios', 'piedra caliza clara');
+    expect(prompt).toContain('BLANCO');
+    expect(prompt).toContain('NEGRO');
+    expect(prompt).toContain('piedra caliza clara');
   });
 });

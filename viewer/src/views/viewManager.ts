@@ -4,6 +4,7 @@ import { generateBlenderScript, toBlenderData } from '../export/blenderScript';
 import { download, downloadText } from '../export/download';
 import { addCamerasAndLights } from '../export/gltfWithLights';
 import { renderPng, thumbnailFromCanvas } from '../export/png';
+import { type MaskTarget, withMaskMaterials } from '../scene/maskPass';
 import { withSemanticMaterials } from '../scene/semanticPass';
 import { ProjectLock } from './projectLock';
 import { loadViews, saveViews } from './storage';
@@ -288,6 +289,33 @@ export class ViewManager {
     try {
       this.restore(id, false);
       return withSemanticMaterials(app.scene, app.layers, () =>
+        renderPng(app.renderer, app.scene, app.nav.camera, width, height, () => app.prepareFrame()),
+      );
+    } finally {
+      restoreHelpers();
+      app.setState(previous, false);
+      this.render = render;
+      this.activeId = active;
+      this.changed(false);
+    }
+  }
+
+  /**
+   * Renderiza una máscara binaria (blanco = zona a editar, negro = conservar intacto) con el
+   * encuadre exacto de la vista guardada para edición selectiva de renders IA.
+   */
+  captureMaskView(id: string, width: number, height: number, target: MaskTarget): Promise<Blob> {
+    this.assertExportable();
+    const view = this.views.find((v) => v.id === id);
+    if (!view) throw new Error('Esa vista ya no existe.');
+    const app = this.app;
+    const previous = app.snapshot();
+    const render = this.render;
+    const active = this.activeId;
+    const restoreHelpers = app.hideHelpers();
+    try {
+      this.restore(id, false);
+      return withMaskMaterials(app.scene, app.layers, target, () =>
         renderPng(app.renderer, app.scene, app.nav.camera, width, height, () => app.prepareFrame()),
       );
     } finally {

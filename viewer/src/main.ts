@@ -127,6 +127,13 @@ const libraryActions: LibraryActions = new LibraryActions({
         app.notify(`No se pudo abrir el diálogo de vídeo: ${String(error)}`, 'error'),
       );
   },
+  editRegion: (image) => {
+    loadGenerateDialog()
+      .then((dialog) => void dialog.openLocalizedEdit(image))
+      .catch((error: unknown) =>
+        app.notify(`No se pudo abrir la edición selectiva: ${String(error)}`, 'error'),
+      );
+  },
 });
 // Un main.js anterior a una actualización pide chunks con un hash que el servidor ya no tiene
 function isStaleChunkError(error: unknown): boolean {

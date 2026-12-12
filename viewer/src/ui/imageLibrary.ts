@@ -29,6 +29,8 @@ export interface LibraryContext {
   useAsStyle?(image: LibraryImage): void;
   /** Abre el diálogo de vídeo (Google Veo o recorrido 3D → Render). */
   video?(startImage?: LibraryImage): void;
+  /** Abre el modo de edición selectiva con máscara 3D sobre un render IA aprobado. */
+  editRegion?(image: LibraryImage): void;
 }
 
 function message(error: unknown): string {
@@ -126,6 +128,11 @@ export class LibraryActions {
   video(startImage?: LibraryImage): void {
     this.viewer.close();
     this.ctx.video?.(startImage);
+  }
+
+  editRegion(image: LibraryImage): void {
+    this.viewer.close();
+    this.ctx.editRegion?.(image);
   }
 
   async exportSheet(images: readonly LibraryImage[], subtitle: string): Promise<void> {
@@ -461,6 +468,19 @@ export class ImageViewer {
               }),
             ]
           : []),
+      ...(image.kind === 'ai' && !image.simulated && this.actions.ctx.editRegion
+        ? [
+            button({
+              label: 'Editar zona',
+              icon: 'layers',
+              variant: 'ghost',
+              size: 'sm',
+              title:
+                'Modifica solo una capa, los edificios o el cielo usando máscara 3D automática',
+              onClick: () => this.actions.editRegion(image),
+            }),
+          ]
+        : []),
       ...(image.kind === 'ai' && !image.simulated && this.actions.ctx.useAsStyle
         ? [
             button({

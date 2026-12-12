@@ -66,7 +66,7 @@ export interface GenerationJob {
   kind?: string;
 }
 
-export type ReferenceRole = 'view' | 'semantic' | 'style';
+export type ReferenceRole = 'view' | 'semantic' | 'style' | 'base_render' | 'mask';
 
 export interface GenerationRequest {
   provider: string;

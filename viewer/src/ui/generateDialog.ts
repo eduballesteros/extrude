@@ -20,6 +20,7 @@ import {
   TARGET_LABEL,
 } from '../library/generation';
 import type { LibraryImage } from '../library/images';
+import { maskPromptInstruction, type MaskTarget, maskTargetsForView } from '../scene/maskPass';
 import { semanticColorLegend } from '../scene/semanticPass';
 import type { SceneView } from '../views/viewState';
 import { button, h, icon } from './dom';
@@ -128,6 +129,13 @@ export class GenerateDialog {
     data: string;
     source: 'library' | 'external';
   } | null = null;
+  /** Modo de edición selectiva sobre un render IA ya aprobado usando máscara 3D. */
+  private localizedEdit: {
+    baseRender: LibraryImage;
+    baseData: string;
+    target: MaskTarget;
+    mask?: { data: string; width: number; height: number };
+  } | null = null;
   private provider = '';
   private model = '';
   private target: Target = 'hd';
@@ -232,6 +240,47 @@ export class GenerateDialog {
     } catch (error) {
       this.actions.ctx.app.notify(message(error), 'error');
     }
+  }
+
+  /** Abre el diálogo en modo edición selectiva (máscara 3D) sobre un render IA aprobado. */
+  async openLocalizedEdit(image: LibraryImage): Promise<void> {
+    const view = this.views.find((v) => v.id === image.viewId);
+    if (!view) {
+      this.actions.ctx.app.notify(
+        'La vista original de este render ya no existe: no se puede generar su máscara 3D.',
+        'error',
+      );
+      return;
+    }
+    try {
+      const blob = await this.actions.ctx.captures.blob(image);
+      const ref = await referenceImage(blob, image.width, image.height);
+      const targets = this.maskTargets(view.id);
+      const defaultTarget =
+        targets.find((t) => t.type === 'kind' && t.kind === 'building') ?? targets[0]!;
+      this.localizedEdit = {
+        baseRender: image,
+        baseData: await blobToBase64(ref.blob),
+        target: defaultTarget,
+      };
+      this.styleAnchor = null;
+      this.studyMode = 'normal';
+      this.prompt = '';
+      this.touched();
+      this.open(view.id);
+    } catch (error) {
+      this.actions.ctx.app.notify(message(error), 'error');
+    }
+  }
+
+  private maskTargets(viewId: string): MaskTarget[] {
+    const view = this.views.find((v) => v.id === viewId);
+    const layers = [...this.actions.ctx.app.layers.layers.values()].map((info) => ({
+      name: info.name,
+      kind: info.kind,
+      visible: view?.layers[info.name]?.visible ?? true,
+    }));
+    return maskTargetsForView(layers);
   }
 
   /** Carga una foto externa (moodboard de fachada/materiales) como referencia de estilo. */
@@ -354,8 +403,10 @@ export class GenerateDialog {
     if (!provider) return 'No hay proveedores de imágenes en el servidor.';
     if (!provider.available) return `${provider.name}: ${provider.reason ?? 'no disponible'}`;
     if (!this.model.trim()) return 'Indica el modelo de generación.';
-    if (this.studyMode === 'normal' && !this.prompt.trim()) {
-      return 'Escribe el prompt: es la instrucción principal.';
+    if ((this.studyMode === 'normal' || this.localizedEdit) && !this.prompt.trim()) {
+      return this.localizedEdit
+        ? 'Describe qué cambio quieres aplicar en la zona seleccionada.'
+        : 'Escribe el prompt: es la instrucción principal.';
     }
     if (this.selected.some((id) => this.composedPrompt(id).length > this.maxPrompt)) {
       return `El prompt supera ${this.maxPrompt} caracteres.`;
@@ -370,6 +421,32 @@ export class GenerateDialog {
   /** Captura de cada vista elegida (la más reciente vigente o una nueva en HD) y variantes. */
   private async prepareSources(): Promise<PreparedSource[]> {
     const { captures } = this.actions.ctx;
+    if (this.localizedEdit) {
+      const view = this.views.find((v) => v.id === this.localizedEdit!.baseRender.viewId);
+      if (!view) throw new Error('La vista original de este render ya no existe.');
+      const mask = await captures.captureMask(view.id, this.localizedEdit.target);
+      this.localizedEdit.mask = {
+        data: await blobToBase64(mask.blob),
+        width: mask.width,
+        height: mask.height,
+      };
+      const origCapture =
+        captures.library.sourceOf(this.localizedEdit.baseRender) ??
+        captures.library.latestCapture(view.id) ??
+        this.localizedEdit.baseRender;
+      return [
+        {
+          view,
+          capture: origCapture,
+          sent: {
+            data: this.localizedEdit.baseData,
+            width: this.localizedEdit.baseRender.width,
+            height: this.localizedEdit.baseRender.height,
+          },
+          variantLabel: `Editar: ${this.localizedEdit.target.label}`,
+        },
+      ];
+    }
     const prepared: PreparedSource[] = [];
     const targetIds = this.studyMode === 'normal' ? this.selected : this.selected.slice(0, 1);
     for (const id of targetIds) {
@@ -509,6 +586,10 @@ export class GenerateDialog {
   }
 
   private composedPrompt(viewId = this.selected[0], variantSuffix?: string): string {
+    if (this.localizedEdit) {
+      if (!this.prompt.trim()) return '';
+      return maskPromptInstruction(this.localizedEdit.target.label, this.prompt);
+    }
     const baseText = variantSuffix ? applyVariantPrompt(this.prompt, variantSuffix) : this.prompt;
     const legendParts = this.includeLegend
       ? [this.legend(viewId), this.keepGeometry ? this.semanticLegend(viewId) : null].filter(
@@ -596,11 +677,17 @@ export class GenerateDialog {
         this.current = index;
         this.job = null;
         this.renderProgress();
-        const images: { data: string; role?: ReferenceRole }[] = group.map((source) => ({
-          data: source.sent.data,
-          role: 'view',
-        }));
+        const images: { data: string; role?: ReferenceRole }[] = this.localizedEdit?.mask
+          ? [
+              { data: this.localizedEdit.baseData, role: 'base_render' },
+              { data: this.localizedEdit.mask.data, role: 'mask' },
+            ]
+          : group.map((source) => ({
+              data: source.sent.data,
+              role: 'view',
+            }));
         if (
+          !this.localizedEdit &&
           group.length === 1 &&
           lead.semantic &&
           this.keepGeometry &&
@@ -609,7 +696,7 @@ export class GenerateDialog {
         ) {
           images.push({ data: lead.semantic.data, role: 'semantic' });
         }
-        if (batchStyleData && images.length < this.maxReferences) {
+        if (!this.localizedEdit && batchStyleData && images.length < this.maxReferences) {
           images.push({ data: batchStyleData, role: 'style' });
         }
         const { job, blob } = await this.client.generate(
@@ -1093,24 +1180,89 @@ export class GenerateDialog {
       studyBar.append(btn);
     }
 
+    let localizedBox: HTMLElement | null = null;
+    if (this.localizedEdit) {
+      const edit = this.localizedEdit;
+      const targets = this.maskTargets(edit.baseRender.viewId);
+      const select = h('select', { class: 'select', attrs: { 'aria-label': 'Zona a editar' } });
+      targets.forEach((t, idx) => {
+        select.append(h('option', { value: String(idx), textContent: t.label }));
+      });
+      const currentIdx = Math.max(
+        0,
+        targets.findIndex((t) => t.label === edit.target.label),
+      );
+      select.value = String(currentIdx);
+      select.addEventListener('change', () => {
+        const picked = targets[Number(select.value)];
+        if (picked) {
+          edit.target = picked;
+          this.touched();
+          this.render();
+        }
+      });
+      localizedBox = h(
+        'div',
+        { class: 'generate-suggestion' },
+        h(
+          'div',
+          { class: 'mat-row-actions' },
+          edit.baseRender.thumbnail.startsWith('data:image/')
+            ? h('img', {
+                src: edit.baseRender.thumbnail,
+                alt: '',
+                attrs: { style: 'width:64px;height:44px;object-fit:cover;border-radius:4px;' },
+              })
+            : null,
+          h(
+            'div',
+            {},
+            h('strong', {
+              textContent: `Edición selectiva sobre «${edit.baseRender.viewName}»`,
+            }),
+            this.note(
+              'Elige la zona 3D a modificar: Three.js genera automáticamente su máscara exacta y la IA conserva intacto el resto del render.',
+            ),
+          ),
+        ),
+        h(
+          'label',
+          { class: 'field field-stack' },
+          h('span', { class: 'field-label', textContent: 'Zona a editar (máscara 3D automática)' }),
+          select,
+        ),
+        button({
+          label: 'Salir de edición selectiva',
+          variant: 'ghost',
+          size: 'sm',
+          onClick: () => {
+            this.localizedEdit = null;
+            this.touched();
+            this.render();
+          },
+        }),
+      );
+    }
+
     this.body.replaceChildren(
       this.step(
         '1',
-        `Vistas de origen (hasta ${max})`,
-        studyBar,
-        this.studyMode === 'solar'
+        this.localizedEdit ? 'Edición selectiva con máscara 3D' : `Vistas de origen (hasta ${max})`,
+        localizedBox,
+        this.localizedEdit ? null : studyBar,
+        !this.localizedEdit && this.studyMode === 'solar'
           ? this.note(
               'Estudio solar en 1 clic: usa la primera vista elegida y genera 4 renders con sombras reales de Mañana (09:30), Mediodía (13:30), Atardecer (18:30) y Hora azul (20:30).',
             )
-          : this.studyMode === 'materials'
+          : !this.localizedEdit && this.studyMode === 'materials'
             ? this.note(
                 '3 propuestas materiales en 1 clic: usa la primera vista elegida y genera Piedra caliza + madera, Hormigón visto + vidrio y Ladrillo claro mediterráneo.',
               )
             : null,
-        viewList,
-        this.studyMode === 'normal' ? modeBox : null,
-        this.studyMode === 'normal' ? consistencyBox : null,
-        styleBanner,
+        this.localizedEdit ? null : viewList,
+        !this.localizedEdit && this.studyMode === 'normal' ? modeBox : null,
+        !this.localizedEdit && this.studyMode === 'normal' ? consistencyBox : null,
+        this.localizedEdit ? null : styleBanner,
         this.note(
           this.batched
             ? 'Cada vista se envía por separado y genera su propia imagen, con su proporción.'
