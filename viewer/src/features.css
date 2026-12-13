@@ -911,6 +911,22 @@ button.layer-name:hover {
 .welcome-project:hover {
   border-color: var(--accent);
 }
+.welcome-project[hidden] {
+  display: none;
+}
+.welcome-projects-more {
+  justify-self: start;
+  padding: 4px 2px;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.welcome-projects-more:hover {
+  text-decoration: underline;
+}
 .welcome-project-name {
   flex: 1;
   overflow: hidden;

@@ -21,6 +21,9 @@ export const FORMAT_TAGS = ['.dwg', '.dxf', '.glb', '.gltf', '.yaml'];
 export const APP_VERSION = (import.meta.env['VITE_APP_VERSION'] as string | undefined) ?? 'dev';
 
 /** Atajos globales que se muestran en el pie (tecla, acción). */
+/** Proyectos del servidor a la vista en la pantalla de inicio; el resto, tras «Ver todos». */
+const VISIBLE_PROJECTS = 6;
+
 export const SHORTCUTS: [string, string][] = [
   ['F', 'Encuadrar'],
   ['Espacio', 'Play sol'],
@@ -330,7 +333,9 @@ export class WelcomeScreen {
     this.projects.replaceChildren(
       h('div', { class: 'samples-label', textContent: 'Proyectos en el servidor' }),
     );
-    for (const project of projects.slice(0, 6)) {
+    // El servidor conserva todos los proyectos: los más recientes a la vista, el resto a un clic
+    const rest: HTMLElement[] = [];
+    for (const [index, project] of projects.entries()) {
       const issues = project.floating + project.buried;
       const flag = issues ? `${issues} mal apoyados` : project.outdated ? 'revisar' : '';
       const entry = h(
@@ -348,7 +353,28 @@ export class WelcomeScreen {
         flag ? h('span', { class: 'lib-badge is-warn', textContent: flag }) : null,
       );
       entry.addEventListener('click', () => onOpen(project));
+      if (index >= VISIBLE_PROJECTS) {
+        entry.hidden = true;
+        rest.push(entry);
+      }
       this.projects.append(entry);
+    }
+    if (rest.length) {
+      const more = h('button', {
+        type: 'button',
+        class: 'welcome-projects-more',
+        textContent: `Ver todos los proyectos (${projects.length})`,
+        attrs: { 'aria-expanded': 'false' },
+      });
+      more.addEventListener('click', () => {
+        const show = more.getAttribute('aria-expanded') !== 'true';
+        for (const entry of rest) entry.hidden = !show;
+        more.setAttribute('aria-expanded', String(show));
+        more.textContent = show
+          ? 'Ver solo los recientes'
+          : `Ver todos los proyectos (${projects.length})`;
+      });
+      this.projects.append(more);
     }
   }
 

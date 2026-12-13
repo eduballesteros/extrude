@@ -284,6 +284,35 @@ def test_old_jobs_are_pruned(tmp_path: Path, samples_dir: Path) -> None:
     assert len(list((tmp_path / "jobs").iterdir())) == MAX_JOBS
 
 
+def _converted_project(store: JobStore) -> Path:
+    """Trabajo terminado con plano original e informe: un proyecto del usuario."""
+    job_id, path = store.create()
+    (path / "input.dxf").write_text("0\nEOF\n", encoding="utf-8")
+    (path / "out").mkdir()
+    (path / "out" / "report.json").write_text("{}", encoding="utf-8")
+    store.finish(job_id)
+    return path
+
+
+def test_converted_projects_are_never_pruned(tmp_path: Path) -> None:
+    """Antes, al convertir el proyecto 11.º se borraba entero el más antiguo (Docker local)."""
+    from extrude.server import list_projects
+
+    store = JobStore(tmp_path / "jobs")
+    projects = [_converted_project(store) for _ in range(MAX_JOBS + 5)]
+    failed = []
+    for _ in range(MAX_JOBS + 3):  # conversiones fallidas o GLB sin plano: sí se podan
+        job_id, path = store.create()
+        store.finish(job_id)
+        failed.append(path)
+    store.prune()
+    assert all(p.is_dir() for p in projects)
+    assert sum(p.is_dir() for p in failed) == MAX_JOBS
+    assert not failed[0].exists()  # el auxiliar más antiguo
+    listed = {entry["job"] for entry in list_projects(tmp_path / "jobs", lambda _job: True)}
+    assert listed == {p.name for p in projects}  # todos siguen accesibles desde el visor
+
+
 def test_job_being_created_is_never_pruned(tmp_path: Path) -> None:
     """Intercalación de la auditoría (H7), determinista: J existe pero aún no se ha encolado ni
     tiene estado cuando otros 10 trabajos terminan y se poda."""

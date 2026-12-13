@@ -1,5 +1,6 @@
 import type { App } from '../app';
 import { composeIso, splitIso, sunTimes } from '../scene/sun';
+import type { NavMode } from '../scene/navigation';
 import type { BackgroundMode, LightState, LightType, ShadowType, ToneMappingType } from '../state';
 import {
   button,
@@ -635,6 +636,22 @@ export class Inspector {
         app.applyCamera();
       },
     });
+    const NAV_HINT: Record<NavMode, string> = {
+      autocad: 'Rueda: desplazar · Mayús + rueda: órbita · Girar: zoom · Doble clic rueda: todo',
+      orbit: 'Izquierdo: órbita · Derecho: desplazar · Rueda: zoom',
+    };
+    const navHint = h('span', { class: 'muted small', textContent: NAV_HINT[app.nav.navMode] });
+    const navMode = segmented<NavMode>(
+      [
+        { value: 'autocad', label: 'AutoCAD' },
+        { value: 'orbit', label: 'Órbita' },
+      ],
+      app.nav.navMode,
+      (mode) => {
+        app.nav.setMode(mode);
+        navHint.textContent = NAV_HINT[mode];
+      },
+    );
     const fly = button({
       label: 'Modo vuelo',
       size: 'sm',
@@ -646,6 +663,9 @@ export class Inspector {
       fov.element.hidden = app.state.camera.type !== 'perspective';
     });
     body.append(
+      h('div', { class: 'field' }, h('span', { class: 'field-label', textContent: 'Ratón' })),
+      navMode.element,
+      navHint,
       fov.element,
       h(
         'div',

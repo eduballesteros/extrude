@@ -2,6 +2,7 @@ import {
   Box3,
   type Camera,
   MathUtils,
+  MOUSE,
   type Object3D,
   OrthographicCamera,
   PerspectiveCamera,
@@ -20,6 +21,27 @@ const FOCUS_DURATION_S = 0.5;
 /** Velocidad de vuelo: fracción de la diagonal de la escena por segundo. */
 const FLY_SPEED_FRACTION = 0.05;
 const FLY_FAST_FACTOR = 4;
+/** Doble clic de rueda (AutoCAD: zoom extensión): ventana y tolerancia de movimiento. */
+const DOUBLE_MIDDLE_MS = 400;
+const DOUBLE_MIDDLE_PX = 6;
+const NAV_MODE_KEY = 'extrude:nav-mode';
+
+/**
+ * Esquema de ratón.
+ * - `autocad`: rueda arrastrada = desplazar, Mayús + rueda = órbita, girar rueda = zoom hacia el
+ *   cursor, doble clic de rueda = encuadrar todo. El botón izquierdo queda solo para seleccionar.
+ * - `orbit`: el de siempre (izquierdo = órbita, derecho = desplazar, rueda = zoom al centro);
+ *   útil con trackpad, donde no hay botón central.
+ */
+export type NavMode = 'autocad' | 'orbit';
+
+export function loadNavMode(): NavMode {
+  try {
+    return localStorage.getItem(NAV_MODE_KEY) === 'orbit' ? 'orbit' : 'autocad';
+  } catch {
+    return 'autocad';
+  }
+}
 
 const FLY_KEYS: Record<string, Vec3> = {
   KeyW: [0, 0, 1],
@@ -70,6 +92,8 @@ export class Navigation {
   private tween: Tween | null = null;
   private readonly pressed = new Set<string>();
   private fast = false;
+  private mode: NavMode = 'autocad';
+  private lastMiddle = { time: -Infinity, x: 0, y: 0 };
 
   constructor(
     dom: HTMLElement,
@@ -78,6 +102,12 @@ export class Navigation {
   ) {
     this.orbit = new OrbitControls(this.perspective, dom);
     this.orbit.enableDamping = true;
+    this.setMode(loadNavMode(), false);
+    // Sin esto, el clic de rueda activa el autodesplazamiento del navegador en Windows
+    dom.addEventListener('mousedown', (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
+    dom.addEventListener('pointerdown', (e) => this.onMiddleDown(e));
     this.fly = new PointerLockControls(this.perspective, dom);
     // La órbita se desactiva solo si el bloqueo del puntero llega a concederse
     this.fly.addEventListener('lock', () => (this.orbit.enabled = false));
@@ -97,6 +127,31 @@ export class Navigation {
 
   get flying(): boolean {
     return this.fly.isLocked;
+  }
+
+  get navMode(): NavMode {
+    return this.mode;
+  }
+
+  /** Cambia el esquema de ratón y, si `persist`, lo recuerda en este navegador. */
+  setMode(mode: NavMode, persist = true): void {
+    this.mode = mode;
+    if (mode === 'autocad') {
+      // OrbitControls convierte PAN + Mayús/Ctrl en órbita: justo el Mayús + rueda de AutoCAD
+      this.orbit.mouseButtons = { LEFT: null, MIDDLE: MOUSE.PAN, RIGHT: null };
+      this.orbit.zoomToCursor = true;
+      this.orbit.screenSpacePanning = true;
+    } else {
+      this.orbit.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
+      this.orbit.zoomToCursor = false;
+      this.orbit.screenSpacePanning = true;
+    }
+    if (!persist) return;
+    try {
+      localStorage.setItem(NAV_MODE_KEY, mode);
+    } catch {
+      // sin almacenamiento (modo privado): vale solo para esta sesión
+    }
   }
 
   get distance(): number {
@@ -122,6 +177,7 @@ export class Navigation {
     const distance = (sphere.radius * FIT_MARGIN) / Math.sin(fov / 2);
     const direction = new Vector3(1, 0.8, 1).normalize();
     this.tween = null;
+    this.stopInertia();
     this.orbit.target.copy(sphere.center);
     this.camera.position.copy(sphere.center).addScaledVector(direction, distance);
     this.orthoSize = sphere.radius * FIT_MARGIN;
@@ -284,6 +340,31 @@ export class Navigation {
       .copy(this.camera.position)
       .addScaledVector(forward, Math.max(this.distance, 10));
     this.orbit.enabled = true;
+  }
+
+  /** Descarta la inercia pendiente de la órbita para que un encuadre no se desvíe después. */
+  private stopInertia(): void {
+    if (!this.orbit.enableDamping) return;
+    this.orbit.enableDamping = false;
+    this.orbit.update(); // sin amortiguación aplica y vacía de golpe el giro/zoom pendiente
+    this.orbit.enableDamping = true;
+  }
+
+  /** Doble clic de rueda = encuadrar todo (zoom extensión de AutoCAD). */
+  private onMiddleDown(event: PointerEvent): void {
+    if (this.mode !== 'autocad' || event.button !== 1 || event.pointerType !== 'mouse') return;
+    const last = this.lastMiddle;
+    const now = event.timeStamp;
+    const near =
+      Math.abs(event.clientX - last.x) <= DOUBLE_MIDDLE_PX &&
+      Math.abs(event.clientY - last.y) <= DOUBLE_MIDDLE_PX;
+    if (now - last.time <= DOUBLE_MIDDLE_MS && near) {
+      this.lastMiddle = { time: -Infinity, x: 0, y: 0 };
+      this.frame();
+      this.onCameraChange(this.camera);
+      return;
+    }
+    this.lastMiddle = { time: now, x: event.clientX, y: event.clientY };
   }
 
   private onKey(event: KeyboardEvent, down: boolean): void {
