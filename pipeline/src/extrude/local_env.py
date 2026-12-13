@@ -14,6 +14,7 @@ Producción no lo usa: sus claves llegan como secreto de Compose (`deploy/README
 
 from __future__ import annotations
 
+import contextlib
 import os
 from collections.abc import MutableMapping
 from pathlib import Path
@@ -115,6 +116,9 @@ def save_env_keys(
     partial = path.with_name(f"{path.name}.partial")
     partial.write_text("\n".join(out_lines) + ("\n" if out_lines else ""), encoding="utf-8")
     partial.replace(path)
+    if os.name == "posix":
+        with contextlib.suppress(OSError):
+            path.chmod(0o600)
 
     for key, val in filtered.items():
         if val:

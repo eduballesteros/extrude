@@ -16,6 +16,7 @@ PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
 OutputDir=..\dist-installer
 OutputBaseFilename=Extrude-Setup-{#AppVersion}
+SetupIconFile=..\dist-desktop\extrude.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern

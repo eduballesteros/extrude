@@ -422,7 +422,7 @@ def test_static_serving_and_local_keys_endpoint(
         req = urllib.request.Request(  # noqa: S310
             f"{base}/api/settings/keys",
             data=json.dumps({"GEMINI_API_KEY": "AIza-test-local-key"}).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "Origin": base},
             method="POST",
         )
         with urllib.request.urlopen(req) as resp:  # noqa: S310

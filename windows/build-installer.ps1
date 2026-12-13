@@ -20,15 +20,22 @@ try {
     Pop-Location
 }
 
-Write-Host "==> 2/3 Empaquetando servidor nativo con PyInstaller…" -ForegroundColor Cyan
+Write-Host "==> 2/4 Generando icono extrude.ico…" -ForegroundColor Cyan
 if (Test-Path $DistDesktop) { Remove-Item -Recurse -Force $DistDesktop }
+New-Item -ItemType Directory -Force -Path $DistDesktop | Out-Null
+$IconPath = Join-Path $DistDesktop 'extrude.ico'
+$PngPath = Join-Path $Root 'viewer\public\icon-192.png'
 Push-Location (Join-Path $Root 'pipeline')
 try {
     uv sync --extra ai --frozen
+    uv run python -c "import pathlib, struct; png = pathlib.Path(r'$PngPath').read_bytes(); hdr = struct.pack('<HHHBBBBHHII', 0, 1, 1, 192, 192, 0, 0, 1, 32, len(png), 22); pathlib.Path(r'$IconPath').write_bytes(hdr + png)"
+
+    Write-Host "==> 3/4 Empaquetando servidor nativo con PyInstaller…" -ForegroundColor Cyan
     uv run --with pyinstaller pyinstaller `
         --noconfirm `
         --onedir `
         --windowed `
+        --icon $IconPath `
         --name extrude-desktop `
         --distpath $DistDesktop `
         --collect-data pyproj `
@@ -43,7 +50,26 @@ try {
 $BundleDir = Join-Path $DistDesktop 'extrude-desktop'
 Copy-Item -Recurse -Force (Join-Path $Root 'viewer\dist') (Join-Path $BundleDir 'viewer_dist')
 
-Write-Host "==> 3/3 Generando Extrude-Setup-$Version.exe con Inno Setup…" -ForegroundColor Cyan
+# Empaquetar dwg2dxf.exe (LibreDWG) si está disponible en GitHub Releases para abrir DWG sin instalaciones extra
+try {
+    $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/LibreDWG/libredwg/releases/latest' -Headers @{ 'User-Agent' = 'extrude-build' } -TimeoutSec 20
+    $asset = $rel.assets | Where-Object { $_.name -match 'win64.*\.zip$' } | Select-Object -First 1
+    if ($asset) {
+        Write-Host "==> Empaquetando LibreDWG ($($asset.name))…" -ForegroundColor Cyan
+        $zip = Join-Path $DistDesktop 'libredwg.zip'
+        $tmpDwg = Join-Path $DistDesktop 'libredwg-tmp'
+        Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -TimeoutSec 60
+        Expand-Archive -Path $zip -DestinationPath $tmpDwg -Force
+        $binDir = Join-Path $BundleDir 'bin'
+        New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+        Get-ChildItem -Path $tmpDwg -Recurse -Include 'dwg2dxf.exe', '*.dll' | Copy-Item -Destination $binDir -Force
+        Remove-Item -Recurse -Force $zip, $tmpDwg
+    }
+} catch {
+    Write-Warning "No se pudo descargar LibreDWG automáticamente (DXF/GLB seguirán funcionando): $_"
+}
+
+Write-Host "==> 4/4 Generando Extrude-Setup-$Version.exe con Inno Setup…" -ForegroundColor Cyan
 $iscc = @(
     "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
     "$env:ProgramFiles\Inno Setup 6\ISCC.exe",

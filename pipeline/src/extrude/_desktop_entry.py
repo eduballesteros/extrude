@@ -7,12 +7,14 @@ ventana limpia de Edge/Chrome en modo aplicación (`--app=...`) y guarda proyect
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -79,7 +81,17 @@ def _open_window(url: str) -> subprocess.Popen[bytes] | None:
     return None
 
 
-def main() -> None:
+def _show_error(message: str) -> None:
+    if sys.platform == "win32":
+        with contextlib.suppress(Exception):
+            import ctypes
+
+            ctypes.windll.user32.MessageBoxW(0, message, "Extrude — Error al iniciar", 0x10)
+            return
+    sys.stderr.write(f"Extrude: {message}\n")
+
+
+def _run() -> None:
     root = _bundle_root()
     port = DEFAULT_PORT
     url = f"http://127.0.0.1:{port}"
@@ -134,6 +146,20 @@ def main() -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def main() -> None:
+    try:
+        _run()
+    except Exception as exc:
+        log_path = _default_jobs_dir().parent / "desktop.log"
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_path.write_text(traceback.format_exc(), encoding="utf-8")
+        except OSError:
+            pass
+        _show_error(f"No se pudo iniciar Extrude:\n\n{exc}\n\nRegistro guardado en:\n{log_path}")
+        raise SystemExit(1) from exc
 
 
 if __name__ == "__main__":

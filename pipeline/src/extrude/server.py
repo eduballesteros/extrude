@@ -1150,10 +1150,16 @@ def make_handler(
             if origin is None:
                 return False
             sent = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-            if origin in settings.allowed_origins and sent == content_type:
+            same_static = (
+                settings.static_dir is not None
+                and bool(self.headers.get("Host"))
+                and origin == f"http://{self.headers.get('Host')}"
+            )
+            allowed = origin in settings.allowed_origins or same_static
+            if allowed and sent == content_type:
                 return False
             self.close_connection = True
-            if origin not in settings.allowed_origins:
+            if not allowed:
                 self._error(
                     HTTPStatus.FORBIDDEN,
                     "Origen no permitido.",
@@ -2168,10 +2174,16 @@ def create_server(
 ) -> ThreadingHTTPServer:
     root = jobs_dir or Path(tempfile.gettempdir()) / "extrude-jobs"
     loopback = host_name(host) in LOOPBACK_HOSTS
+    origins = list(allowed_origins)
+    if static_dir is not None and port > 0:
+        extra_origins = [f"http://{host}:{port}"]
+        if loopback:
+            extra_origins += [f"http://127.0.0.1:{port}", f"http://localhost:{port}"]
+        origins = list(dict.fromkeys([*origins, *extra_origins]))
     settings = ServerSettings(
         root,
         max_mb * 1_048_576,
-        allowed_origins,
+        tuple(origins),
         loopback_only=loopback,
         allowed_hosts=frozenset(host_name(h) for h in allowed_hosts if h.strip()),
         trust_forwarded=trust_forwarded,
