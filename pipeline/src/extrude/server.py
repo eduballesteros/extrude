@@ -118,7 +118,7 @@ from extrude.materials_service import (
     step,
     texture_png,
 )
-from extrude.node_tools import Compression
+from extrude.node_tools import Compression, compression_available
 from extrude.project_edit import apply_edit, parse_apply
 from extrude.project_state import project_lock
 from extrude.video_gen import VideoService, default_video_providers
@@ -698,6 +698,10 @@ def _convert_job(
         raise RequestError(HTTPStatus.INTERNAL_SERVER_ERROR, "Sin configuración.", "Reintenta.")
     tiles = _number(params, "tiles")
     compress_raw = params.get("compress", [""])[0]
+    if compress_raw and not compression_available():
+        # Sin Node (app de escritorio): el GLB sin comprimir sirve igual en local, donde la
+        # compresión no ahorra red. Mejor un modelo algo mayor que una conversión fallida.
+        compress_raw = ""
     compression = Compression(compress_raw) if compress_raw else None
     try:
         if replace:

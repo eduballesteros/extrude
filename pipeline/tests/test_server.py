@@ -82,6 +82,25 @@ def test_dxf_without_config_generates_draft(server: str, samples_dir: Path) -> N
     assert yaml.safe_load(config)["layers"][0]["match"] == "AGUA"
 
 
+def test_compression_is_skipped_without_node_tools(
+    server: str, samples_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # La app de escritorio no incluye Node: el visor pide meshopt y aun así debe convertir
+    monkeypatch.setattr("extrude.server.compression_available", lambda: False)
+    path = samples_dir / "block_2d.dxf"
+    status, _, body = request(
+        f"{server}/api/convert?name={path.name}&compress=meshopt",
+        path.read_bytes(),
+        {"Origin": ORIGIN},
+    )
+    payload = json.loads(body)
+    assert status == 200, payload
+    code, _, glb = request(server + payload["files"]["glb"])
+    assert code == 200
+    assert glb[:4] == b"glTF"
+    assert b"EXT_meshopt_compression" not in glb
+
+
 def test_dxf_with_config_header(server: str, samples_dir: Path) -> None:
     config = (CONFIGS / "nested_blocks.yaml").read_bytes()
     status, payload = post_dxf(

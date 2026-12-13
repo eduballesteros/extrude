@@ -26,6 +26,7 @@ QUANTIZE_ARGS = (
     "--quantize-generic",
     str(QUANTIZATION_BITS),
 )
+COMPRESS_CLI = "node_modules/@gltf-transform/cli/bin/cli.js"
 INSTALL_HINT = "Instala Node.js ≥ 22 y ejecuta `npm install` en la carpeta tools/ del repositorio."
 
 
@@ -41,6 +42,11 @@ class NodeToolError(ExtrudeError):
 def tools_dir() -> Path:
     override = os.environ.get(TOOLS_DIR_ENV)
     return Path(override).resolve() if override else Path(__file__).resolve().parents[3] / "tools"
+
+
+def compression_available() -> bool:
+    """¿Se puede comprimir aquí? Falta en la app de escritorio, que no incluye Node ni tools/."""
+    return shutil.which("node") is not None and (tools_dir() / COMPRESS_CLI).is_file()
 
 
 def _arg(path: Path) -> str:
@@ -80,7 +86,7 @@ def _run(args: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def compress(source: Path, target: Path, method: Compression) -> None:
-    cli = _script("node_modules/@gltf-transform/cli/bin/cli.js")
+    cli = _script(COMPRESS_CLI)
     # 16 bits: máximo admitido; los _OBJECT_ID enteros ≤ 65535 se recuperan exactos al redondear.
     result = _run([str(cli), method.value, _arg(source), _arg(target), *QUANTIZE_ARGS])
     if result.returncode != 0 or not target.is_file():

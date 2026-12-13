@@ -50,6 +50,30 @@ try {
 $BundleDir = Join-Path $DistDesktop 'extrude-desktop'
 Copy-Item -Recurse -Force (Join-Path $Root 'viewer\dist') (Join-Path $BundleDir 'viewer_dist')
 
+# Node.js + tools/ (gltf-transform): compresión del GLB y lectura de GLB comprimidos sin instalar nada
+Write-Host "==> Empaquetando Node.js y las herramientas glTF (tools/)…" -ForegroundColor Cyan
+$ToolsSrc = Join-Path $Root 'tools'
+Push-Location $ToolsSrc
+try {
+    npm ci --omit=dev --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) { throw 'Falló npm ci en tools/' }
+} finally {
+    Pop-Location
+}
+$ToolsDst = Join-Path $BundleDir 'tools'
+New-Item -ItemType Directory -Force -Path $ToolsDst | Out-Null
+Copy-Item -Force (Join-Path $ToolsSrc '*.mjs'), (Join-Path $ToolsSrc 'package.json') $ToolsDst
+Copy-Item -Recurse -Force (Join-Path $ToolsSrc 'node_modules') (Join-Path $ToolsDst 'node_modules')
+
+$NodeExe = (Get-Command node -ErrorAction Stop).Source
+$nodeMajor = [int]((& $NodeExe --version).TrimStart('v').Split('.')[0])
+if ($nodeMajor -lt 22) { throw "Se necesita Node.js >= 22 para empaquetar (hay $nodeMajor)" }
+$binDir = Join-Path $BundleDir 'bin'
+New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+Copy-Item -Force $NodeExe (Join-Path $binDir 'node.exe')
+$nodeLicense = Join-Path (Split-Path -Parent $NodeExe) 'LICENSE'
+if (Test-Path $nodeLicense) { Copy-Item -Force $nodeLicense (Join-Path $binDir 'node-LICENSE.txt') }
+
 # Empaquetar dwg2dxf.exe (LibreDWG) si está disponible en GitHub Releases para abrir DWG sin instalaciones extra
 try {
     $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/LibreDWG/libredwg/releases/latest' -Headers @{ 'User-Agent' = 'extrude-build' } -TimeoutSec 20

@@ -20,8 +20,10 @@ import webbrowser
 from pathlib import Path
 
 from extrude.ai_planner import AiService, default_providers
+from extrude.errors import ExtrudeError
 from extrude.image_gen import ImageService, default_image_providers
 from extrude.local_env import load_env_file
+from extrude.node_tools import TOOLS_DIR_ENV
 from extrude.server import DEFAULT_PORT, create_server
 
 BROWSER_CANDIDATES = (
@@ -56,12 +58,24 @@ def _static_dir(root: Path) -> Path:
     return root / "viewer_dist"
 
 
-def _server_alive(url: str) -> bool:
+def _server_alive(url: str, timeout: float = 1.5) -> bool:
     try:
-        with urllib.request.urlopen(f"{url}/api/health", timeout=1.5) as resp:  # noqa: S310
+        with urllib.request.urlopen(f"{url}/api/health", timeout=timeout) as resp:  # noqa: S310
             return int(resp.status) == 200
     except Exception:
         return False
+
+
+def _existing_instance(url: str, wait_s: float = 10.0) -> bool:
+    """¿Responde ya un Extrude en `url`? Paciente: una instancia ocupada (convirtiendo un plano)
+    o aún arrancando puede tardar varios segundos en contestar a /api/health."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        if _server_alive(url, timeout=3.0):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.5)
 
 
 def _open_window(url: str) -> subprocess.Popen[bytes] | None:
@@ -101,10 +115,14 @@ def _run() -> None:
         _open_window(url)
         return
 
-    # Añadir bin/ empaquetado (p. ej. dwg2dxf.exe) al PATH del proceso
+    # Añadir bin/ empaquetado (dwg2dxf.exe, node.exe) al PATH del proceso
     bundled_bin = root / "bin"
     if bundled_bin.is_dir():
         os.environ["PATH"] = str(bundled_bin) + os.pathsep + os.environ.get("PATH", "")
+    # tools/ empaquetado (gltf-transform): comprime y lee GLB comprimidos con el node.exe de bin/
+    bundled_tools = root / "tools"
+    if (bundled_tools / "node_modules").is_dir():
+        os.environ.setdefault(TOOLS_DIR_ENV, str(bundled_tools))
 
     jobs_dir = _default_jobs_dir()
     jobs_dir.mkdir(parents=True, exist_ok=True)
@@ -113,15 +131,23 @@ def _run() -> None:
         load_env_file(env_file)
 
     static = _static_dir(root)
-    server = create_server(
-        "127.0.0.1",
-        port,
-        jobs_dir=jobs_dir,
-        ai=AiService(default_providers()),
-        images=ImageService(jobs_dir / "_images", default_image_providers()),
-        static_dir=static if static.is_dir() else None,
-        env_file=env_file,
-    )
+    try:
+        server = create_server(
+            "127.0.0.1",
+            port,
+            jobs_dir=jobs_dir,
+            ai=AiService(default_providers()),
+            images=ImageService(jobs_dir / "_images", default_image_providers()),
+            static_dir=static if static.is_dir() else None,
+            env_file=env_file,
+        )
+    except ExtrudeError:
+        # Puerto ocupado: si es otra instancia de Extrude (abierta dos veces, ocupada o aún
+        # arrancando), basta con abrir su ventana. Si no lo es, se muestra el error original.
+        if _existing_instance(url):
+            _open_window(url)
+            return
+        raise
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
