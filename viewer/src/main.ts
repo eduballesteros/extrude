@@ -647,11 +647,19 @@ window.addEventListener('drop', (e) => {
 
 window.addEventListener('keydown', (e) => {
   const target = e.target as HTMLElement | null;
-  if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
+  if (
+    target &&
+    (['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON', 'A'].includes(target.tagName) ||
+      target.isContentEditable ||
+      Boolean(target.closest('button, a, [role="button"], [role="tab"], [role="slider"]')))
+  ) {
+    return;
+  }
   if (e.key === 'Escape' && welcome.visible && app.hasModel && !welcome.isBusy) {
     welcome.close();
     return;
   }
+  if (document.querySelector('[aria-modal="true"]:not([hidden])')) return;
   if (!app.hasModel || welcome.visible || app.nav.flying || e.ctrlKey || e.metaKey || e.altKey)
     return;
   if (e.key === 'Escape' && app.measure.active) {
@@ -675,8 +683,7 @@ window.addEventListener('keydown', (e) => {
         app.notify(String(error instanceof Error ? error.message : error), 'error');
       }
       break;
-    case 'tab':
-      e.preventDefault();
+    case 'h':
       toggleZen();
       break;
     case '1':

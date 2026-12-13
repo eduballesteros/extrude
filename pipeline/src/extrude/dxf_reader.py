@@ -226,6 +226,24 @@ def _to_array(vertices: Iterable[Vec3]) -> Points:
     return np.array([(v.x, v.y, v.z) for v in vertices], dtype=np.float64).reshape(-1, 3)
 
 
+def _check_coords(arr: Points) -> None:
+    if arr.size == 0:
+        return
+    if not np.isfinite(arr).all():
+        raise ValueError("coordenada no finita (NaN/inf)")
+
+
+def _feature_arrays(feature: Feature) -> Iterable[Points]:
+    if isinstance(feature, PolylineFeature):
+        yield feature.points
+    elif isinstance(feature, HatchFeature):
+        yield from feature.loops
+    elif isinstance(feature, MeshFeature):
+        yield feature.vertices
+    elif isinstance(feature, (TextFeature, PointFeature)):
+        yield feature.position
+
+
 class _Walker:
     def __init__(self, result: ReadResult, tolerance: float) -> None:
         self.result = result
@@ -258,6 +276,8 @@ class _Walker:
         )
 
     def _emit(self, feature: Feature) -> None:
+        for arr in _feature_arrays(feature):
+            _check_coords(arr)
         self.result.features.append(feature)
 
     def _fail(self, layer: str, dxftype: str, entity: DXFGraphic, exc: Exception) -> None:
@@ -327,6 +347,8 @@ class _Walker:
         closed = curve.is_closed
         if closed and len(points) > 1:
             points = points[:-1]
+        if len(points) < 2 or bool(np.allclose(points, points[0], atol=1e-9)):
+            return
         self._emit(PolylineFeature(layer, points, closed, self._source(entity, ctx)))
 
     def _polyline(self, entity: Polyline, layer: str, ctx: _Context) -> None:

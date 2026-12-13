@@ -177,3 +177,14 @@ def test_level_deduplication_uses_metric_tolerance() -> None:
     )
     assert len(footprints) == 2
     assert stats.duplicates_removed == 1
+
+
+def test_overlapping_and_touching_holes_do_not_crash() -> None:
+    outer = poly([(0, 0), (10, 0), (10, 10), (0, 10)])
+    # Dos huecos que comparten muro interior y tocan el contorno exterior
+    hole_a = poly([(2, 2), (5, 2), (5, 8), (2, 8)])
+    hole_b = poly([(5, 2), (8, 2), (8, 8), (5, 8)])
+    footprints, _ = build_footprints([outer, hole_a, hole_b], [], scale=1, tolerance=0.01)
+    assert len(footprints) == 1
+    assert footprints[0].polygon.is_valid
+    assert footprints[0].polygon.area == pytest.approx(100 - 36)

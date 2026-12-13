@@ -328,7 +328,36 @@ def _assemble(rings: list[_Ring], stats: TopologyStats) -> list[Footprint]:
     for i, ring in enumerate(rings):
         if depth[i] % 2 == 1:
             continue
-        interiors = [polygons[h].exterior.coords for h in holes.get(i, [])]
-        polygon = orient(Polygon(ring.polygon.exterior.coords, interiors), sign=1.0)
-        footprints.append(Footprint(polygon, ring.elevation, ring.sources))
+        hole_ids = holes.get(i, [])
+        if not hole_ids:
+            footprints.append(_solid(ring))
+            continue
+        try:
+            hole_union = shapely.unary_union([polygons[h] for h in hole_ids])
+            cut = shapely.difference(ring.polygon, hole_union)
+            if not cut.is_valid:
+                cut = shapely.make_valid(cut)
+            parts = _extract_polygons(cut)
+            if not parts:
+                footprints.append(_solid(ring))
+                continue
+            for part in parts:
+                footprints.append(Footprint(orient(part, sign=1.0), ring.elevation, ring.sources))
+        except Exception:
+            footprints.append(_solid(ring))
     return footprints
+
+
+def _extract_polygons(geom: BaseGeometry | None) -> list[Polygon]:
+    """Extrae polígonos con área positiva de Polygon, MultiPolygon o GeometryCollection."""
+    if geom is None or geom.is_empty:
+        return []
+    if isinstance(geom, Polygon):
+        return [geom] if geom.area > 0 else []
+    geoms = getattr(geom, "geoms", None)
+    if geoms is None:
+        return []
+    out: list[Polygon] = []
+    for sub in geoms:
+        out.extend(_extract_polygons(sub))
+    return out

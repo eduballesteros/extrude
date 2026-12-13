@@ -84,9 +84,17 @@ function Open-App {
     }
 }
 
-# --- 1. Ya está en marcha: solo abrir ----------------------------------------------------------
+# --- 1. Ya está en marcha: sincronizar .env si cambió y abrir ----------------------------------
 Set-Status 'Abriendo Extrude…'
 if (Test-Extrude) {
+    if (Get-Command docker -ErrorAction SilentlyContinue) {
+        Push-Location $Root
+        try {
+            & docker compose up -d 2>$null | Out-Null
+        } finally {
+            Pop-Location
+        }
+    }
     $form.Close()
     Open-App
     exit 0

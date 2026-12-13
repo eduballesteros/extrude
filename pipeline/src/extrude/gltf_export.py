@@ -304,9 +304,11 @@ def build_glb(layers: Sequence[ExportLayer], info: SceneInfo) -> tuple[bytes, Gl
             lo, hi = np.minimum(lo, b[0]), np.maximum(hi, b[1])
             extras["objects"] = _object_table(layer.objects, layer.rule)
         if layer.lines:
-            prim, b = _line_primitive(builder, layer.lines, info.origin, material)
-            primitives.append(prim)
-            lo, hi = np.minimum(lo, b[0]), np.maximum(hi, b[1])
+            line_result = _line_primitive(builder, layer.lines, info.origin, material)
+            if line_result is not None:
+                prim, b = line_result
+                primitives.append(prim)
+                lo, hi = np.minimum(lo, b[0]), np.maximum(hi, b[1])
 
         children = []
         for group in layer.groups:
@@ -384,7 +386,7 @@ def _merged_primitive(
 
 def _line_primitive(
     builder: _Builder, lines: Sequence[LineObject], origin: Sequence[float], material: int
-) -> tuple[dict[str, Any], Bounds]:
+) -> tuple[dict[str, Any], Bounds] | None:
     positions, segments = [], []
     offset = 0
     for line in lines:
@@ -398,6 +400,8 @@ def _line_primitive(
         positions.append(to_gltf_points(line.points, origin))
         segments.append(pairs + offset)
         offset += n
+    if not positions:
+        return None
     pos = np.vstack(positions)
     prim = {
         "attributes": {"POSITION": builder.accessor(pos, FLOAT, "VEC3", bounds=True)},

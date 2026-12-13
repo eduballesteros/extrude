@@ -266,3 +266,17 @@ def test_valid_hatch_spline_edge_is_left_alone(tmp_path: Path) -> None:
     result = read_dxf(path)
     assert len([f for f in result.features if isinstance(f, HatchFeature)]) == 1
     assert not any("pesos mezclados" in w for w in result.warnings)
+
+
+def test_zero_length_line_and_non_finite_coords_are_safely_skipped(tmp_path: Path) -> None:
+    doc = ezdxf.new("R2018")
+    msp = doc.modelspace()
+    msp.add_line((5, 5), (5, 5), dxfattribs={"layer": "L"})
+    msp.add_line((0, 0), (10, 0), dxfattribs={"layer": "L"})
+    msp.add_point((float("nan"), 0, 0), dxfattribs={"layer": "P"})
+    path = tmp_path / "dirty.dxf"
+    doc.saveas(path)
+    result = read_dxf(path)
+    lines = polylines(result, "L")
+    assert len(lines) == 1
+    assert sum(result.failed.values()) >= 1
