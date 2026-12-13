@@ -13,6 +13,7 @@ import {
   select,
   slider,
   toggle,
+  formatNumber,
 } from './dom';
 
 type ShadowMode = 'off' | ShadowType;
@@ -144,7 +145,11 @@ export class Inspector {
     });
     play.addEventListener('click', () => app.setPlaying(!app.animation.playing));
     const speed = segmented(
-      SPEEDS.map((s) => ({ value: String(s), label: `${s}×`, title: `${s} h por segundo` })),
+      SPEEDS.map((s) => ({
+        value: String(s),
+        label: `${formatNumber(s, s % 1 ? 1 : 0)}×`,
+        title: `${formatNumber(s, s % 1 ? 1 : 0)} h por segundo`,
+      })),
       String(app.animation.hoursPerSecond),
       (v) => (app.animation.hoursPerSecond = Number(v)),
     );
@@ -329,8 +334,8 @@ export class Inspector {
       clockAside.textContent = isManual
         ? 'MANUAL'
         : `${formatHour(hours)} UTC${utcOffsetH >= 0 ? '+' : '−'}${Math.abs(utcOffsetH)}`;
-      az.value.textContent = `${sun.azimuthDeg.toFixed(1)}°`;
-      el.value.textContent = `${sun.elevationDeg.toFixed(1)}°`;
+      az.value.textContent = `${formatNumber(sun.azimuthDeg, 1)}°`;
+      el.value.textContent = `${formatNumber(sun.elevationDeg, 1)}°`;
       range.value = String(hours);
       range.disabled = isManual;
       range.style.setProperty('--fill', `${(hours / 24) * 100}%`);
@@ -637,7 +642,7 @@ export class Inspector {
       },
     });
     const NAV_HINT: Record<NavMode, string> = {
-      autocad: 'Rueda: desplazar · Mayús + rueda: órbita · Girar: zoom · Doble clic rueda: todo',
+      autocad: 'Derecho: órbita · Rueda: desplazar · Girar: zoom · Doble clic rueda: todo',
       orbit: 'Izquierdo: órbita · Derecho: desplazar · Rueda: zoom',
     };
     const navHint = h('span', { class: 'muted small', textContent: NAV_HINT[app.nav.navMode] });

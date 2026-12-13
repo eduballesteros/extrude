@@ -782,13 +782,12 @@ export class GenerateDialog {
     return h('p', { class: `library-note${kind ? ` ${kind}` : ''}`, textContent: text });
   }
 
-  private step(number: string, title: string, ...children: (Node | null)[]): HTMLElement {
-    return h(
-      'section',
-      { class: 'generate-step' },
-      h('h3', {}, h('span', { class: 'generate-num', textContent: number }), title),
-      ...children,
-    );
+  private step(number: string | Node, title: string, ...children: (Node | null)[]): HTMLElement {
+    const badge =
+      typeof number === 'string'
+        ? h('span', { class: 'generate-num', textContent: number })
+        : h('span', { class: 'generate-num' }, number);
+    return h('section', { class: 'generate-step' }, h('h3', {}, badge, title), ...children);
   }
 
   private renderEdit(): void {
@@ -822,7 +821,7 @@ export class GenerateDialog {
             { class: 'generate-view-text' },
             h('strong', { textContent: view.name }),
             h('span', {
-              class: 'mono muted',
+              class: 'muted',
               textContent: capture
                 ? this.actions.ctx.captures.isFresh(capture, view)
                   ? `captura ${capture.width}×${capture.height}`
@@ -885,7 +884,8 @@ export class GenerateDialog {
     for (const phrase of active.phrases) {
       const added = promptHas(this.prompt, phrase);
       const chip = button({
-        label: `${added ? '✓' : '+'} ${phrase}`,
+        label: phrase,
+        icon: added ? 'check' : 'plus',
         variant: 'ghost',
         size: 'sm',
         title: added
@@ -1384,7 +1384,7 @@ export class GenerateDialog {
     }
     this.body.replaceChildren(
       this.step(
-        '✓',
+        icon('check', 12),
         `Se enviará a ${provider?.name ?? this.provider}`,
         h(
           'dl',

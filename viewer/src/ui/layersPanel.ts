@@ -122,9 +122,11 @@ export class LayersPanel {
       ),
       h(
         'div',
-        { class: 'list-header' },
-        h('span', { textContent: 'Capa (púlsala para resaltarla)' }),
-        h('span', { textContent: 'Tris' }),
+        { class: 'list-header list-header-table' },
+        h('span', { textContent: 'Capa', title: 'Pulsa una capa para resaltarla en el modelo' }),
+        h('span', { class: 'list-header-num', textContent: 'Altura' }),
+        h('span', { class: 'list-header-num', textContent: 'Tris' }),
+        h('span', { attrs: { 'aria-hidden': 'true' } }),
       ),
       this.list,
       this.selection,
@@ -289,6 +291,16 @@ export class LayersPanel {
           attrs: { 'aria-pressed': String(selected) },
         });
         name.addEventListener('click', () => app.selectLayer(selected ? null : info.name));
+        const effective = formatEffective(effectiveHeight(info.nodes));
+        const heightCell = h('span', {
+          class: 'layer-height-cell',
+          textContent: effective === '—' ? '' : effective,
+          title: 'Altura efectiva usada en la conversión del modelo cargado',
+        });
+        const heightInfo = this.info(info.name);
+        if (heightInfo && !heightInfo.editable && heightInfo.reason) {
+          heightCell.title = heightInfo.reason;
+        }
         const row = h(
           'li',
           {
@@ -298,11 +310,12 @@ export class LayersPanel {
           eye,
           color,
           name,
-          h('span', { class: 'layer-tris mono', textContent: compactNumber(info.triangles) }),
+          heightCell,
+          h('span', { class: 'layer-tris', textContent: compactNumber(info.triangles) }),
           isolate,
         );
-        const height = this.heightRow(info.name, formatEffective(effectiveHeight(info.nodes)));
-        if (height) row.append(height);
+        const editor = this.heightRow(info.name);
+        if (editor) row.append(editor);
         return row;
       }),
     );
@@ -321,21 +334,15 @@ export class LayersPanel {
     this.renderHeights();
   }
 
-  /** Segunda línea de una capa: altura efectiva, campo para cambiarla y su estado. */
-  private heightRow(layer: string, effective: string): HTMLElement | null {
+  /**
+   * Segunda línea de una capa editable: campo para cambiar su altura y su estado. La altura
+   * efectiva vive en su columna de la fila; solo las capas que se pueden reconvertir abren editor.
+   */
+  private heightRow(layer: string): HTMLElement | null {
     const info = this.info(layer);
-    if (effective === '—' && !info?.editable) return null; // capa sin altura (terreno, líneas)
+    if (!info?.editable || !this.config?.repeatable) return null;
     const line = h('div', { class: 'layer-height' });
-    const current = h('span', {
-      class: 'layer-height-current mono',
-      textContent: effective,
-      title: 'Altura efectiva usada en la conversión del modelo cargado',
-    });
-    line.append(h('span', { class: 'layer-height-label', textContent: 'Altura' }), current);
-    if (!info?.editable || !this.config?.repeatable) {
-      if (info && !info.editable && info.reason) line.title = info.reason;
-      return line;
-    }
+    line.append(h('span', { class: 'layer-height-label', textContent: 'Nueva altura' }));
     const draft = this.drafts.get(layer);
     const saved = info.fixed;
     const pending = draft !== undefined;

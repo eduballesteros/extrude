@@ -148,7 +148,7 @@ describe('barra superior, vistas e inspección', () => {
     });
     expect(rows).toEqual([
       ['Capa', 'EDIFICIOS'],
-      ['Altura', '18.0 m'],
+      ['Altura', '18,0 m'],
       ['Plantas', '6'],
       ['Handle', '#3FA1'],
     ]);

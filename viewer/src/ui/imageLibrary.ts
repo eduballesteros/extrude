@@ -681,7 +681,7 @@ export class LibraryDialog {
   readonly element: HTMLElement;
   private readonly body = h('div', { class: 'library-body' });
   private readonly title = h('h2', { class: 'library-title' });
-  private readonly summary = h('span', { class: 'library-summary mono' });
+  private readonly summary = h('span', { class: 'library-summary' });
   private focusView: string | null = null;
 
   constructor(private readonly actions: LibraryActions) {
@@ -795,7 +795,12 @@ export class LibraryDialog {
     const project = library.project ?? '';
     this.title.textContent = `Biblioteca de vistas e imágenes${project ? ` · ${project}` : ''}`;
     const captures = library.images.filter((image) => image.kind === 'capture').length;
-    this.summary.textContent = `${ctx.views.views.length} vistas · ${captures} capturas · ${library.images.length - captures} generadas`;
+    const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+    this.summary.textContent = [
+      plural(ctx.views.views.length, 'vista', 'vistas'),
+      plural(captures, 'captura', 'capturas'),
+      plural(library.images.length - captures, 'generada', 'generadas'),
+    ].join(' · ');
     const groups = library.groups(ctx.views.views);
     this.body.replaceChildren();
     if (library.volatile) {

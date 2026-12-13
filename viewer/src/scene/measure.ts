@@ -38,7 +38,7 @@ const DUPLICATE_EPS_M = 1e-6;
 const MARKER_PX = 5;
 // Naranja del porfolio (algo más intenso para leerse sobre el cielo) y catetos en azul pizarra
 const COLOR = new Color('#d9744a');
-const LEG_COLOR = new Color('#476185');
+const LEG_COLOR = new Color('#1a6fd6');
 const ON_TOP = 999;
 
 export function measureBetween(a: Point3, b: Point3): Measurement {

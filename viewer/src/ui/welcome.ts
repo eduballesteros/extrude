@@ -208,9 +208,16 @@ export class WelcomeScreen {
     });
     this.closeButton.hidden = true; // sin modelo detrás no hay a dónde volver
 
-    const shortcuts = h('div', { class: 'welcome-shortcuts' });
+    const shortcuts = h('dl', { class: 'welcome-shortcuts' });
     for (const [key, action] of SHORTCUTS) {
-      shortcuts.append(h('span', { class: 'shortcut' }, h('kbd', { textContent: key }), action));
+      shortcuts.append(
+        h(
+          'div',
+          { class: 'shortcut' },
+          h('dt', {}, h('kbd', { textContent: key })),
+          h('dd', { textContent: action }),
+        ),
+      );
     }
 
     this.element = h(
@@ -220,25 +227,24 @@ export class WelcomeScreen {
         'div',
         { class: 'welcome-card' },
         h(
-          'header',
-          { class: 'welcome-header' },
-          h('span', { class: 'brand-mark' }, icon('logo', 28)),
+          'aside',
+          { class: 'welcome-side' },
           h(
-            'div',
-            { class: 'row' },
-            h('h1', { class: 'welcome-title', textContent: 'Extrude' }),
-            h('span', { class: 'version', textContent: `v${APP_VERSION}` }),
+            'header',
+            { class: 'welcome-header' },
+            h('span', { class: 'brand-mark' }, icon('logo', 26)),
+            h(
+              'div',
+              { class: 'welcome-heading' },
+              h('h1', { class: 'welcome-title', textContent: 'Extrude' }),
+              h('span', { class: 'version', textContent: `Versión ${APP_VERSION}` }),
+            ),
           ),
           h('p', {
             class: 'welcome-tagline',
             textContent:
               'De plano DWG/DXF a modelo 3D, con sol real y vistas listas para presentar.',
           }),
-          this.closeButton,
-        ),
-        h(
-          'div',
-          { class: 'welcome-body' },
           h(
             'a',
             {
@@ -251,25 +257,25 @@ export class WelcomeScreen {
             h(
               'span',
               { class: 'welcome-guide-icon', attrs: { 'aria-hidden': 'true' } },
-              icon('book', 26),
+              icon('book', 16),
             ),
             h(
               'span',
               { class: 'welcome-guide-content' },
-              h('span', { class: 'welcome-guide-label', textContent: 'Primeros pasos' }),
-              h('span', { class: 'welcome-guide-title', textContent: 'Guía de uso de Extrude' }),
+              h('span', { class: 'welcome-guide-title', textContent: 'Guía de uso' }),
               h('span', {
                 class: 'welcome-guide-description',
-                textContent: 'Prepara tu plano, edita el modelo y aprende a exportar tus vistas.',
+                textContent: 'Preparar el plano, editar el modelo y exportar vistas.',
               }),
-              h(
-                'span',
-                { class: 'welcome-guide-action' },
-                'Abrir la guía',
-                h('span', { textContent: '↗', attrs: { 'aria-hidden': 'true' } }),
-              ),
             ),
           ),
+          h('h2', { class: 'welcome-side-title', textContent: 'Atajos' }),
+          shortcuts,
+        ),
+        h(
+          'div',
+          { class: 'welcome-body' },
+          h('h2', { class: 'welcome-section-title', textContent: 'Abrir' }),
           this.dropzone,
           destinationInfo,
           this.progress,
@@ -277,10 +283,10 @@ export class WelcomeScreen {
           this.retryButton,
           this.recentButton,
           this.projects,
-          h('div', { class: 'samples-label', textContent: 'O prueba con un ejemplo' }),
+          h('h2', { class: 'samples-label', textContent: 'Ejemplos' }),
           gallery,
         ),
-        h('footer', { class: 'welcome-footer' }, shortcuts),
+        this.closeButton,
       ),
     );
     document.body.append(this.element);

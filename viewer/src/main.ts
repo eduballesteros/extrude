@@ -41,6 +41,7 @@ import { Sidebar } from './ui/sidebar';
 import { Toasts } from './ui/toast';
 import { TopBar } from './ui/topbar';
 import { ViewCubeWidget } from './ui/viewCubeWidget';
+import { ViewLabel } from './ui/viewLabel';
 import { ViewsPanel } from './ui/viewsPanel';
 import { type ProgressStage, stageLabel, WelcomeScreen } from './ui/welcome';
 import { ViewManager } from './views/viewManager';
@@ -235,7 +236,8 @@ const quality = new QualitySummary(() => {
   toggleZen(false);
   left.select('layers');
 });
-viewport.append(cube.element, app.stats.element, quality.element);
+const viewLabel = new ViewLabel(app, views);
+viewport.append(viewLabel.element, cube.element, app.stats.element, quality.element);
 app.on('model', () => quality.clear());
 
 function toggleZen(force?: boolean): void {

@@ -466,6 +466,8 @@ export class App {
     this.demand.invalidate();
     this.nav.setType(this.state.camera.type);
     this.nav.setFov(this.state.camera.fovDeg);
+    // La barra superior y la etiqueta de vista muestran la proyección: que se enteren del cambio
+    this.emit('state');
   }
 
   /** Cambia la hora del día conservando fecha y desfase (para el control y la animación). */

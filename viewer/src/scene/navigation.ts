@@ -28,7 +28,7 @@ const NAV_MODE_KEY = 'extrude:nav-mode';
 
 /**
  * Esquema de ratón.
- * - `autocad`: rueda arrastrada = desplazar, Mayús + rueda = órbita, girar rueda = zoom hacia el
+ * - `autocad`: rueda arrastrada = desplazar, Mayús + rueda o derecho arrastrado = órbita, girar rueda = zoom hacia el
  *   cursor, doble clic de rueda = encuadrar todo. El botón izquierdo queda solo para seleccionar.
  * - `orbit`: el de siempre (izquierdo = órbita, derecho = desplazar, rueda = zoom al centro);
  *   útil con trackpad, donde no hay botón central.
@@ -138,7 +138,8 @@ export class Navigation {
     this.mode = mode;
     if (mode === 'autocad') {
       // OrbitControls convierte PAN + Mayús/Ctrl en órbita: justo el Mayús + rueda de AutoCAD
-      this.orbit.mouseButtons = { LEFT: null, MIDDLE: MOUSE.PAN, RIGHT: null };
+      // Derecho arrastrado = órbita (como Rhino): imprescindible sin botón central o con trackpad
+      this.orbit.mouseButtons = { LEFT: null, MIDDLE: MOUSE.PAN, RIGHT: MOUSE.ROTATE };
       this.orbit.zoomToCursor = true;
       this.orbit.screenSpacePanning = true;
     } else {

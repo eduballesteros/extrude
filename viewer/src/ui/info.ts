@@ -1,12 +1,12 @@
 import type { Vector3 } from 'three';
 import type { PickInfo } from '../scene/picking';
-import { button, h } from './dom';
+import { button, formatNumber, h } from './dom';
 
 /** Filas principales de la tarjeta: etiqueta visible ← campo de picking, con formato. */
 const meters =
   (digits: number) =>
   (v: string): string =>
-    Number.isFinite(Number(v)) ? `${Number(v).toFixed(digits)} m` : v;
+    Number.isFinite(Number(v)) ? `${formatNumber(Number(v), digits)} m` : v;
 const PRIMARY: [string, string, (v: string) => string][] = [
   ['Altura', 'Altura (m)', meters(1)],
   ['Plantas', 'Plantas', (v) => v],

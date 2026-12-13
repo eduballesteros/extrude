@@ -173,7 +173,7 @@ export class Loupe {
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return;
     const rect = loupeSource(cursor, viewport, { width: source.width, height: source.height });
-    ctx.fillStyle = '#1b2233';
+    ctx.fillStyle = '#252629';
     ctx.fillRect(0, 0, pixels, pixels);
     ctx.imageSmoothingEnabled = false; // píxeles nítidos: se distinguen aristas y vértices
     ctx.drawImage(source, rect.x, rect.y, rect.width, rect.height, 0, 0, pixels, pixels);
@@ -211,7 +211,7 @@ export class Loupe {
       ctx.fillStyle = target.kind === 'surface' ? '#ffffff' : '#d9744a';
       ctx.fill();
       ctx.lineWidth = line * 1.5;
-      ctx.strokeStyle = '#07112c';
+      ctx.strokeStyle = '#1b1b1b';
       ctx.stroke();
     }
     this.caption.textContent = target ? SNAP_LABEL[target.kind] : 'Sin geometría';

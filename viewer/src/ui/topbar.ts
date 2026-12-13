@@ -96,7 +96,7 @@ export class TopBar {
       },
     });
 
-    const exportButton = button({ label: 'Exportar', variant: 'primary', size: 'sm' });
+    const exportButton = button({ label: 'Exportar', variant: 'secondary', size: 'sm' });
     exportButton.append(icon('chevron-down', 12));
     exportButton.setAttribute('aria-haspopup', 'menu');
     exportButton.addEventListener('click', (e) => {

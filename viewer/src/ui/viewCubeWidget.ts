@@ -9,11 +9,11 @@ const CUBE = 40; // lado proyectado del cubo (px)
 const RING = 48; // radio del anillo con la aguja del norte
 
 const FACE_TITLES: Record<string, string> = {
-  top: 'Planta (TOP)',
-  north: 'Alzado norte (BACK)',
-  south: 'Alzado sur (FRONT)',
-  east: 'Alzado este (RIGHT)',
-  west: 'Alzado oeste (LEFT)',
+  top: 'Planta',
+  north: 'Alzado norte',
+  south: 'Alzado sur',
+  east: 'Alzado este',
+  west: 'Alzado oeste',
 };
 
 function svgEl<K extends keyof SVGElementTagNameMap>(

@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "viewer/guia.html"
+        ],
+        "createdAt": "2026-12-13T16:13:38.298Z",
+        "reason": "agent: guide styles load via src/guide/guide.ts, so static scan sees no sizes; rendered h1 is 26-36px over 14px body"
+      }
+    ]
+  }
+}

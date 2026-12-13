@@ -1,0 +1,153 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-13T00:00:00Z",
+  "title": "Design System: Extrude",
+  "extensions": {
+    "colorMeta": {
+      "accent": { "role": "primary", "displayName": "Azul de selección", "canonical": "#1a6fd6", "tonalRamp": ["#0b2a52", "#103d78", "#15529f", "#1a6fd6", "#5b9cf5", "#9cc2f7", "#cddff7", "#e2ecfa"] },
+      "accent-dark": { "role": "primary", "displayName": "Azul de selección (oscuro)", "canonical": "#5b9cf5", "tonalRamp": ["#0b1424", "#22406b", "#2f5c9c", "#3f7fd8", "#5b9cf5", "#85b6f7", "#b3d1fa", "#e2ecfa"] },
+      "bg-app": { "role": "neutral", "displayName": "Marco", "canonical": "#e6e6e6", "tonalRamp": ["#1a1b1d", "#252629", "#37383d", "#666666", "#b5b5b5", "#d3d3d3", "#e6e6e6", "#f7f7f7"] },
+      "bg-panel": { "role": "neutral", "displayName": "Panel", "canonical": "#f7f7f7" },
+      "bg-raised": { "role": "neutral", "displayName": "Banda", "canonical": "#eeeeee" },
+      "bg-panel-dark": { "role": "neutral", "displayName": "Panel (oscuro)", "canonical": "#252629" },
+      "text-primary": { "role": "neutral", "displayName": "Texto", "canonical": "#1b1b1b" },
+      "danger": { "role": "semantic", "displayName": "Peligro", "canonical": "#c62828" },
+      "warning": { "role": "semantic", "displayName": "Aviso", "canonical": "#9a5b00" },
+      "success": { "role": "semantic", "displayName": "Éxito", "canonical": "#2e7d32" },
+      "sun": { "role": "semantic", "displayName": "Sol", "canonical": "#e8900c" }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Solo el título de la ventana de inicio." },
+      "title": { "displayName": "Título", "purpose": "Cabeceras de sección, pestaña activa, nombre del modelo." },
+      "body": { "displayName": "Cuerpo", "purpose": "Toda la interfaz del espacio de trabajo." },
+      "label": { "displayName": "Etiqueta", "purpose": "Cabeceras de lista, pistas, notas de pie." },
+      "mono": { "displayName": "Medida", "purpose": "Solo medidas, unidades, extensiones y código; cifras tabulares." },
+      "guide-headline": { "displayName": "Titular de guía", "purpose": "Portada de guia.html." },
+      "guide-body": { "displayName": "Cuerpo de guía", "purpose": "Texto corrido de guia.html." }
+    },
+    "shadows": [
+      { "name": "shadow", "value": "0 8px 24px -4px rgb(0 0 0 / 18%), 0 2px 6px rgb(0 0 0 / 8%)", "purpose": "Lo que flota: menús, diálogos, avisos, ventana de inicio. Oscuro: 0 10px 28px -4px rgb(0 0 0 / 60%), 0 2px 6px rgb(0 0 0 / 35%)." },
+      { "name": "e1", "value": "0 1px 2px rgb(0 0 0 / 14%)", "purpose": "Solo pulgares de deslizador e interruptor." },
+      { "name": "selection-edge", "value": "inset 2px 0 0 var(--accent)", "purpose": "Filo de selección de filas de capa y vistas." },
+      { "name": "focus-ring-field", "value": "0 0 0 1px var(--accent)", "purpose": "Anillo de campo enfocado, junto con borde azul." }
+    ],
+    "motion": [
+      { "name": "state", "value": "0.12s", "purpose": "Transiciones de fondo, borde y color en botones, campos, pestañas." },
+      { "name": "pop-in", "value": "0.12s-0.18s ease-out, translateY(4px) scale(0.99)", "purpose": "Aparición de menús y ventana de inicio." },
+      { "name": "toast-in", "value": "0.16s ease-out, translateY(8px)", "purpose": "Entrada de avisos." },
+      { "name": "reduced-motion", "value": "0.01ms", "purpose": "prefers-reduced-motion anula animaciones y transiciones." }
+    ],
+    "breakpoints": [
+      { "name": "compact", "value": "1240px", "purpose": "Paneles 248/280 px; botones de barra solo icono salvo el primario." },
+      { "name": "narrow", "value": "820px", "purpose": "Barra superior de dos filas (--topbar-h: 72px); paneles superpuestos." }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "La única acción primaria de la superficie (Render IA).",
+      "html": "<button class=\"ds-btn ds-btn-primary\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 2l1.5 3.5L13 7l-3.5 1.5L8 12l-1.5-3.5L3 7l3.5-1.5z\"/></svg><span>Render IA</span></button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 1px solid transparent; border-radius: 3px; background: none; font: 400 12px/1 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; cursor: pointer; transition: background-color .12s, border-color .12s, color .12s; } .ds-btn-primary { border-color: var(--accent, #1a6fd6); background: var(--accent, #1a6fd6); color: var(--on-accent, #fff); font-weight: 600; } .ds-btn-primary:hover { background: color-mix(in srgb, var(--accent, #1a6fd6) 88%, var(--text-primary, #1b1b1b)); border-color: color-mix(in srgb, var(--accent, #1a6fd6) 88%, var(--text-primary, #1b1b1b)); } .ds-btn:focus-visible { outline: 2px solid var(--ring, #1a6fd6); outline-offset: 1px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Exportar y acciones de diálogo.",
+      "html": "<button class=\"ds-btn-secondary\">Exportar</button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border: 1px solid var(--border-focus, #b5b5b5); border-radius: 3px; background: var(--bg-input, #fff); color: var(--text-primary, #1b1b1b); font: 400 12px/1 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; cursor: pointer; transition: background-color .12s, border-color .12s; } .ds-btn-secondary:hover { border-color: var(--text-tertiary, #666); background: var(--bg-panel-hover, #ebebeb); } .ds-btn-secondary:focus-visible { outline: 2px solid var(--ring, #1a6fd6); outline-offset: 1px; }"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Herramientas de la barra y acciones de fila; azul tenue cuando está activa.",
+      "html": "<div style=\"display:flex;gap:4px\"><button class=\"ds-btn-ghost\">Medir</button><button class=\"ds-btn-ghost is-active\">Sol</button></div>",
+      "css": ".ds-btn-ghost { height: 26px; padding: 0 10px; border: 1px solid transparent; border-radius: 3px; background: none; color: var(--text-secondary, #4f4f4f); font: 400 12px/1 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; cursor: pointer; transition: background-color .12s, color .12s; } .ds-btn-ghost:hover { background: var(--bg-panel-hover, #ebebeb); color: var(--text-primary, #1b1b1b); } .ds-btn-ghost.is-active { background: var(--accent-muted, #e2ecfa); color: var(--accent, #1a6fd6); } .ds-btn-ghost:focus-visible { outline: 2px solid var(--ring, #1a6fd6); outline-offset: 1px; }"
+    },
+    {
+      "name": "Numeric Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Campo de 26 px con unidad en mono; foco con borde y anillo azul.",
+      "html": "<label class=\"ds-field\"><span>Altura</span><span class=\"ds-num-wrap\"><input class=\"ds-num\" value=\"12,5\"><span class=\"ds-unit\">m</span></span></label>",
+      "css": ".ds-field { display: grid; grid-template-columns: 88px 1fr; align-items: center; gap: 8px; font: 400 12px/1.45 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; color: var(--text-secondary, #4f4f4f); } .ds-num-wrap { position: relative; display: flex; } .ds-num { width: 100%; height: 26px; padding: 0 24px 0 8px; border: 1px solid var(--border-focus, #b5b5b5); border-radius: 3px; background: var(--bg-input, #fff); color: var(--text-primary, #1b1b1b); font: 400 12px 'Cascadia Mono', Consolas, monospace; font-variant-numeric: tabular-nums; text-align: right; outline: none; transition: border-color .12s, box-shadow .12s; } .ds-num:hover { border-color: var(--text-tertiary, #666); } .ds-num:focus { border-color: var(--accent, #1a6fd6); box-shadow: 0 0 0 1px var(--accent, #1a6fd6); } .ds-unit { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); color: var(--text-tertiary, #666); font: 11px 'Cascadia Mono', Consolas, monospace; }"
+    },
+    {
+      "name": "Panel Tabs",
+      "kind": "nav",
+      "refersTo": "tab-active",
+      "description": "Pestañas Vistas / Capas / Materiales sobre banda; la activa se une al cuerpo.",
+      "html": "<div class=\"ds-tabs\"><button class=\"ds-tab\">Vistas <span class=\"ds-count\">3</span></button><button class=\"ds-tab is-active\">Capas <span class=\"ds-count\">24</span></button><button class=\"ds-tab\">Materiales</button></div>",
+      "css": ".ds-tabs { display: flex; align-items: flex-end; gap: 2px; height: 32px; padding: 0 6px; border-bottom: 1px solid var(--border-subtle, #d3d3d3); background: var(--bg-raised, #eee); } .ds-tab { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 27px; margin-bottom: -1px; padding: 0 6px; border: 1px solid transparent; border-bottom: 0; border-radius: 3px 3px 0 0; background: none; color: var(--text-secondary, #4f4f4f); font: 400 12px 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; cursor: pointer; transition: background-color .12s, color .12s; } .ds-tab:hover { background: var(--bg-panel-hover, #ebebeb); color: var(--text-primary, #1b1b1b); } .ds-tab.is-active { border-color: var(--border-subtle, #d3d3d3); background: var(--bg-panel, #f7f7f7); color: var(--text-primary, #1b1b1b); font-weight: 600; } .ds-count { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 2px; background: var(--bg-sunken, #dcdcdc); color: var(--text-secondary, #4f4f4f); font: 600 11px/16px 'Cascadia Mono', Consolas, monospace; } .ds-tab.is-active .ds-count { background: var(--accent-muted, #e2ecfa); color: var(--accent, #1a6fd6); }"
+    },
+    {
+      "name": "Segmented Control",
+      "kind": "chip",
+      "refersTo": "segmented-item-active",
+      "description": "Grupo de vista/herramientas; opción activa en azul tenue.",
+      "html": "<div class=\"ds-seg\"><button class=\"ds-seg-item is-active\">AutoCAD</button><button class=\"ds-seg-item\">Órbita</button></div>",
+      "css": ".ds-seg { display: inline-flex; height: 26px; overflow: hidden; border: 1px solid var(--border-focus, #b5b5b5); border-radius: 3px; background: var(--bg-input, #fff); } .ds-seg-item { padding: 0 10px; border: none; background: none; color: var(--text-secondary, #4f4f4f); font: 400 12px 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; cursor: pointer; transition: background-color .12s, color .12s; } .ds-seg-item:hover { background: var(--bg-panel-hover, #ebebeb); color: var(--text-primary, #1b1b1b); } .ds-seg-item.is-active { background: var(--accent-muted, #e2ecfa); color: var(--accent, #1a6fd6); font-weight: 600; } .ds-seg-item:focus-visible { outline: 2px solid var(--ring, #1a6fd6); outline-offset: -2px; }"
+    },
+    {
+      "name": "Collapsible Section",
+      "kind": "custom",
+      "refersTo": "section-header",
+      "description": "Firma: cabecera en banda tipo «tray» de SketchUp en el inspector.",
+      "html": "<section class=\"ds-section\"><button class=\"ds-section-header\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 6l4 4 4-4\"/></svg><span class=\"ds-section-title\">Sol</span><span class=\"ds-section-aside\">21 jun · 12:00</span></button><div class=\"ds-section-body\">Contenido de la sección</div></section>",
+      "css": ".ds-section { border-bottom: 1px solid var(--border-subtle, #d3d3d3); background: var(--bg-panel, #f7f7f7); } .ds-section-header { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 10px 0 6px; border: none; border-bottom: 1px solid var(--border-subtle, #d3d3d3); background: var(--bg-raised, #eee); color: var(--text-primary, #1b1b1b); font: 600 12px 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; text-align: left; cursor: pointer; } .ds-section-header:hover { background: var(--bg-panel-hover, #ebebeb); } .ds-section-header svg { color: var(--text-tertiary, #666); } .ds-section-title { flex: 1; } .ds-section-aside { color: var(--text-secondary, #4f4f4f); font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; } .ds-section-body { padding: 10px 10px 12px; font: 400 12px/1.45 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; color: var(--text-primary, #1b1b1b); }"
+    },
+    {
+      "name": "Layer Table",
+      "kind": "custom",
+      "refersTo": "layer-row",
+      "description": "Firma: capas como tabla de una línea Capa / Altura / Tris, estilo Rhino.",
+      "html": "<div class=\"ds-layers\"><div class=\"ds-lh\"><span>Capa</span><span class=\"r\">Altura</span><span class=\"r\">Tris</span></div><div class=\"ds-lr\"><span class=\"ds-sw\" style=\"background:#c9a36b\"></span><span>EDIFICIOS</span><span class=\"r\">12,5 m</span><span class=\"r t\">18,2k</span></div><div class=\"ds-lr is-selected\"><span class=\"ds-sw\" style=\"background:#7da35b\"></span><span>ZONAS_VERDES</span><span class=\"r\"></span><span class=\"r t\">2,1k</span></div></div>",
+      "css": ".ds-layers { width: 260px; background: var(--bg-panel, #f7f7f7); font: 400 12px/1.45 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; color: var(--text-primary, #1b1b1b); } .ds-lh, .ds-lr { display: grid; grid-template-columns: 12px minmax(0,1fr) 64px 40px; align-items: center; gap: 6px; height: 26px; padding: 0 6px 0 10px; } .ds-lh { grid-template-columns: minmax(0,1fr) 64px 40px; border-top: 1px solid var(--border-subtle, #d3d3d3); border-bottom: 1px solid var(--border-subtle, #d3d3d3); background: var(--bg-raised, #eee); color: var(--text-secondary, #4f4f4f); font-size: 11px; font-weight: 600; } .ds-lr { border-bottom: 1px solid color-mix(in srgb, var(--border-subtle, #d3d3d3) 55%, transparent); } .ds-lr:hover { background: var(--bg-panel-hover, #ebebeb); } .ds-lr.is-selected { background: var(--accent-muted, #e2ecfa); box-shadow: inset 2px 0 0 var(--accent, #1a6fd6); font-weight: 600; } .ds-sw { width: 12px; height: 12px; border-radius: 2px; } .r { text-align: right; font-variant-numeric: tabular-nums; } .t { color: var(--text-tertiary, #666); font-size: 11px; font-weight: 400; }"
+    },
+    {
+      "name": "Status Bar",
+      "kind": "custom",
+      "refersTo": "statusbar",
+      "description": "Barra de estado inferior en mono con FPS, triángulos y draws.",
+      "html": "<div class=\"ds-status\"><span class=\"ds-si\">FPS <b>60</b></span><span class=\"ds-si\">Tris <b>1.204.381</b></span><span class=\"ds-si\">Draws <b>212</b></span></div>",
+      "css": ".ds-status { display: flex; align-items: center; height: 24px; padding: 0 4px; border-top: 1px solid var(--border-subtle, #d3d3d3); background: var(--bg-panel, #f7f7f7); color: var(--text-tertiary, #666); font: 11px 'Cascadia Mono', Consolas, monospace; } .ds-si { padding: 0 8px; white-space: nowrap; } .ds-si + .ds-si { border-left: 1px solid var(--border-subtle, #d3d3d3); } .ds-si b { color: var(--text-primary, #1b1b1b); font-weight: 600; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "El banco de trabajo CAD",
+    "overview": "Extrude se sienta junto a Rhino 8 y SketchUp: una herramienta de escritorio densa, neutra y precisa donde el modelo manda. La interfaz es un marco gris sin tinte alrededor de un visor 3D a sangre; todo lo demás (barra superior, panel de capas y vistas, inspector, barra de estado) se pliega a la disciplina de una aplicación de categoría: filas de 26 px, texto del sistema a 12 px, bordes de 1 px y radios de 2 a 4 px. El usuario debe reconocer al instante dónde está cada cosa porque está donde la ponen los programas CAD que ya conoce.\n\nEl sistema existe en dos temas de igual calidad que siguen al sistema operativo. El color no decora: el único azul marca la selección y la acción principal, y rojo, ámbar y verde solo aparecen con significado (error, aviso, éxito). La profundidad es plana; solo flota lo que flota (menús, diálogos, avisos). Esta identidad sustituye por completo a la anterior del porfolio (fondo salvia, azul pizarra, Space Grotesk/Inter), descartada por el usuario.\n\nRechazos confirmados: la web-app de tarjetas redondeadas, degradados, píldoras y tipografía display decorativa.",
+    "keyCharacteristics": [
+      "Grises neutros sin tinte; un solo azul de selección y acción.",
+      "Fuente del sistema a 12 px; monoespaciada tabular solo para medidas y código.",
+      "Filas de 26 px, bordes de 1 px, radios de 2-4 px (6 px solo en diálogos).",
+      "Plano por defecto; sombra solo en lo que flota.",
+      "Barras de sección plegables en banda (tipo «tray» de SketchUp) y filas de capas en tabla (tipo Rhino)."
+    ],
+    "rules": [
+      { "name": "The One Blue Rule", "body": "El azul se reserva para la selección y para una sola acción primaria por superficie: Render IA en la barra superior. Exportar y cualquier otra acción son secundarias o fantasma. Si dos botones azules conviven en una vista, uno sobra.", "section": "colors" },
+      { "name": "The Meaning-Only Rule", "body": "Rojo, ámbar y verde solo aparecen cuando comunican un estado. Nunca como acento, categoría o decoración.", "section": "colors" },
+      { "name": "The Instrument Rule", "body": "La monoespaciada se usa solo para medidas, unidades, extensiones de archivo e identificadores de código. Las etiquetas y el texto corrido van siempre en la fuente del sistema.", "section": "typography" },
+      { "name": "The es-ES Rule", "body": "Toda cifra mostrada usa el formato es-ES (coma decimal, punto de millares), vía `toLocaleString('es-ES')`; las columnas numéricas se alinean a la derecha con cifras tabulares.", "section": "typography" },
+      { "name": "The Only-What-Floats Rule", "body": "Paneles, filas, botones y secciones no llevan sombra. Si no flota sobre el visor o la interfaz, es plano.", "section": "elevation" },
+      { "name": "The Short-Corner Rule", "body": "Nada pasa de 6 px de radio. No hay píldoras: el token heredado `--pill` vale 3px.", "section": "shapes" }
+    ],
+    "dos": [
+      "**Do** mantener la fila de 26 px (`row-h`) como unidad de altura de controles y filas.",
+      "**Do** reservar `accent` para la selección y para una sola acción primaria (Render IA); todo lo demás es secundario o fantasma.",
+      "**Do** dar a cada color su valor claro y oscuro, y usar texto oscuro (`on-accent-dark`) sobre el azul de relleno en tema oscuro.",
+      "**Do** formatear toda cifra en es-ES y alinear columnas numéricas a la derecha con cifras tabulares.",
+      "**Do** usar la monoespaciada solo para medidas, unidades, extensiones y código.",
+      "**Do** expresar jerarquía con bandas `bg-raised`, peso 600 y filetes de 1 px."
+    ],
+    "donts": [
+      "**Don't** usar tarjetas redondeadas, degradados, píldoras ni tipografía display fuera del título de inicio y la guía.",
+      "**Don't** poner sombra en paneles, filas o botones: solo en lo que flota.",
+      "**Don't** usar rojo, ámbar o verde sin un significado de estado.",
+      "**Don't** volver a la identidad del porfolio (fondo salvia #e2e3de, azul pizarra #476185, Space Grotesk/Inter).",
+      "**Don't** superar 6 px de radio."
+    ]
+  }
+}

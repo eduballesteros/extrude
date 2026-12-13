@@ -8,7 +8,7 @@ export type Theme = 'light' | 'dark';
 
 export const THEME_KEY = 'extrude-theme';
 /** Color de la barra del navegador (meta theme-color), igual que --bg-app. */
-export const THEME_COLOR: Record<Theme, string> = { light: '#e2e3de', dark: '#07112c' };
+export const THEME_COLOR: Record<Theme, string> = { light: '#f7f7f7', dark: '#252629' };
 
 export function isTheme(value: unknown): value is Theme {
   return value === 'light' || value === 'dark';

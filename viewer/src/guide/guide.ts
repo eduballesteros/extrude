@@ -10,7 +10,7 @@ function setTheme(theme: 'light' | 'dark'): void {
   document.documentElement.dataset['theme'] = theme;
   document
     .querySelector('meta[name="theme-color"]')
-    ?.setAttribute('content', theme === 'dark' ? '#07112c' : '#e2e3de');
+    ?.setAttribute('content', theme === 'dark' ? '#252629' : '#f7f7f7');
   try {
     localStorage.setItem(THEME_KEY, theme);
   } catch {

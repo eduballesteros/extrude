@@ -15,8 +15,6 @@
     "icons": "node scripts/make-icons.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/inter": "5.3.0",
-    "@fontsource-variable/space-grotesk": "5.3.0",
     "suncalc": "1.9.0",
     "three": "0.187.0"
   },
