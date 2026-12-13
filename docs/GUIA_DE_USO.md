@@ -63,7 +63,14 @@ Para leer DWG necesitas un conversor DWG → DXF. El recomendado es **ODA File C
 estándar, indícala con `EXTRUDE_ODA_PATH` o `EXTRUDE_DWG2DXF_PATH`. `just doctor` te dice cuál
 detecta. Alternativa manual: en AutoCAD o BricsCAD, `GUARDARCOMO` → DXF 2018 o 2013.
 
-### Instalación
+### Instalación en Windows sin Docker (recomendado para uso diario)
+
+Descarga **`Extrude-Setup.exe`** desde GitHub Releases (o ejecuta **`Abrir Extrude (Sin Docker).bat`**
+si ya tienes el repositorio). No necesita Docker Desktop ni permisos de administrador, consume
+~50 MB de RAM en reposo y se cierra completamente al cerrar la ventana. Para activar Gemini u
+otros proveedores de IA, pulsa **Claves IA** en la barra superior (sin editar `.env`).
+
+### Instalación para desarrollo
 
 Desde la carpeta del repositorio:
 
@@ -320,7 +327,7 @@ También puedes abrir un modelo por URL: `http://localhost:5173/?model=/ruta/mod
 
 | Zona | Qué hay |
 |---|---|
-| **Barra superior** | Nombre del modelo y su origen UTM/CRS · **Abrir** · Perspectiva / Ortográfica · **Ajustar** (encuadrar) · **Medir** · menú **Exportar** · tema claro/oscuro · ocultar paneles · **Cerrar modelo** |
+| **Barra superior** | Nombre del modelo y su origen UTM/CRS · Perspectiva / Ortográfica · **Ajustar** (encuadrar) · **Medir** · **Render IA** · **Biblioteca** · **Claves IA** · **Guía** · tema claro/oscuro · ocultar paneles · menú **Exportar** · **Cerrar modelo** |
 | **Panel izquierdo** | Pestañas **Vistas**, **Capas** y **Materiales** |
 | **Panel derecho (Inspector)** | **Luz solar**, **Sombras**, **Entorno**, **Cámara**, **Postprocesado**, **Luces** |
 | **Sobre la vista** | Cubo de orientación (planta, alzados, ISO) con aguja del norte · FPS, triángulos y draw calls · tarjeta del objeto pulsado · avisos |
@@ -374,7 +381,7 @@ desnivel y la pendiente. **Esc** borra la medición. La regla no sale en los ren
 | **N** | Nueva vista |
 | **M** | Medir |
 | **Espacio** | Reproducir / pausar el día |
-| **Tab** | Modo zen (ocultar paneles) |
+| **H** | Modo zen (ocultar paneles) |
 | **Esc** | Cerrar el inicio o borrar la medición |
 | **Ctrl+Z / Ctrl+Y** | Deshacer / rehacer en el borrador de materiales |
 | Doble clic | Centrar en un punto |

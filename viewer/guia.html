@@ -170,10 +170,10 @@
             </li>
           </ul>
           <div class="g-callout">
-            <strong>La IA la activa la administración.</strong> Las claves de Claude u OpenAI se
-            guardan en el servidor y nunca llegan a tu navegador. Si en
-            <a href="#ia">Editar con IA</a> el proveedor aparece «no disponible», pídele que lo
-            active.
+            <strong>Claves de IA.</strong> En tu ordenador (modo local) puedes configurar tu clave
+            de <strong>Google Gemini</strong> (imágenes + vídeo Veo), OpenAI o Claude desde el botón
+            <strong>Claves IA</strong> de la barra superior, sin tocar archivos <code>.env</code>.
+            En un servidor compartido, las claves las activa la administración.
           </div>
         </section>
 
@@ -483,8 +483,9 @@ layers:                # gana la PRIMERA regla que encaje
               <p class="g-card-label">Barra superior</p>
               <p>
                 Modelo y origen UTM · <strong>Abrir</strong> · Perspectiva / Ortográfica ·
-                <strong>Ajustar</strong> · <strong>Medir</strong> · <strong>Guía</strong> · tema ·
-                ocultar paneles · <strong>Exportar</strong> · <strong>Cerrar modelo</strong>
+                <strong>Ajustar</strong> · <strong>Medir</strong> · <strong>Render IA</strong> ·
+                <strong>Biblioteca</strong> · <strong>Claves IA</strong> · <strong>Guía</strong> ·
+                tema · ocultar paneles · <strong>Exportar</strong> · <strong>Cerrar modelo</strong>
               </p>
             </div>
             <div class="g-card">
@@ -581,7 +582,7 @@ layers:                # gana la PRIMERA regla que encaje
             <span><kbd>N</kbd> nueva vista</span>
             <span><kbd>M</kbd> medir</span>
             <span><kbd>Espacio</kbd> reproducir el día</span>
-            <span><kbd>Tab</kbd> modo zen</span>
+            <span><kbd>H</kbd> modo zen</span>
             <span><kbd>Esc</kbd> cerrar o borrar medición</span>
             <span
               ><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> borrador de
@@ -636,6 +637,43 @@ layers:                # gana la PRIMERA regla que encaje
               </tbody>
             </table>
           </div>
+          <h3>Renders fieles con IA, vídeo y láminas A3</h3>
+          <ul class="g-list">
+            <li>
+              <strong>Render IA (barra superior):</strong> guarda la vista actual si aún no tienes
+              ninguna y genera renders fieles con <strong>Google Gemini</strong> u OpenAI. Envía
+              automáticamente un <em>mapa semántico de capas</em> y los datos reales del 3D
+              (plantas, alturas, cámara y sol) para evitar confusiones entre calles, patios y
+              edificios.
+            </li>
+            <li>
+              <strong>Estudios en 1 clic:</strong> elige <em>Estudio solar (4 horas)</em> para mover
+              el sol real del 3D (09:30, 13:30, 18:30 y 20:30) manteniendo el mismo edificio, o
+              <em>3 propuestas materiales</em> sobre el mismo encuadre.
+            </li>
+            <li>
+              <strong>Coherencia y moodboard:</strong> activa la coherencia multivista, usa
+              <strong>Usar como estilo</strong> sobre cualquier render aprobado o sube una foto
+              externa de referencia.
+            </li>
+            <li>
+              <strong>Edición selectiva (Editar zona):</strong> al abrir un render, elige una zona
+              3D (cielo, edificios, viales o una capa concreta) para modificar solo esa región con
+              máscara automática.
+            </li>
+            <li>
+              <strong>Verificación de fidelidad:</strong> cada render incluye un indicador
+              automático de fidelidad 3D (0–100&nbsp;%) y un comparador con
+              <strong>Cortinilla</strong>, <strong>Transparencia</strong> y
+              <strong>Aristas 3D</strong> superpuestas.
+            </li>
+            <li>
+              <strong>Vídeo y Lámina A3:</strong> desde la <strong>Biblioteca</strong>, pulsa
+              <strong>Vídeo</strong> (animar 1 render o volar entre 2 renders con Google Veo, o
+              grabar un <em>Recorrido 3D → Render</em> gratuito en el navegador) o
+              <strong>Lámina A3</strong> para descargar una lámina de presentación a 300&nbsp;DPI.
+            </li>
+          </ul>
           <h3>Llevarlo a Blender</h3>
           <ol class="g-steps">
             <li>

@@ -28,12 +28,20 @@ IA. Todo desde el visor web, sin instalar programas de 3D.
 - **Estudiar el sol y las sombras** en cualquier fecha y hora, con la posición real del lugar.
 - **Medir** distancias, desniveles y pendientes, con lupa para afinar.
 - **Guardar vistas** (cámara, sol, capas y entorno) y sacar **capturas en HD y 4K**.
-- **Generar imágenes de presentación con IA** a partir de tus vistas, con frases de ayuda por
-  categorías (estilo, edificios completos, gente y vida urbana, luz, clima…) y una leyenda de
-  capas para que la IA no confunda, por ejemplo, una calle con un muro.
+- **Generar renders fieles al proyecto con IA** desde el botón **Render IA** de la barra superior
+  (Google Gemini u OpenAI): envía automáticamente un **mapa semántico de capas**, los datos reales
+  del 3D (plantas, alturas, cámara y sol), soporta **coherencia multivista**, **moodboard
+  externo**, **estudios en 1 clic** (4 horas solares reales o 3 propuestas materiales), **edición
+  selectiva por zona con máscara 3D**, **indicador de fidelidad geométrica (0–100 %)** y comparador
+  con **Cortinilla / Transparencia / Aristas 3D**.
+- **Crear vídeos y láminas de presentación**: anima un render o vuela de Vista A → Vista B con
+  **Google Veo** (misma `GEMINI_API_KEY`), graba **recorridos 3D → Render gratuitos** en el
+  navegador y exporta **láminas A3 (300 DPI)** listas para clientes.
 - **Editar el proyecto con IA** escribiendo lo que quieres: «sube E-001 dos plantas, ladrillo
   claro en todos salvo E-004, una vista al atardecer». Ves la propuesta antes de aplicarla y puedes
   deshacerla.
+- **Navegar como en AutoCAD** (rueda para desplazar, Mayús + rueda para orbitar, doble clic de
+  rueda para encuadrar; alternativa *Órbita* para trackpad en Inspector → Cámara).
 - **Llevarlo a Blender** o a otros programas: GLB con cámaras y luces, script de Blender y
   `views.json`.
 
@@ -44,17 +52,25 @@ IA. Todo desde el visor web, sin instalar programas de 3D.
 Ábrela en el navegador e inicia sesión con el usuario que te hayan dado. No necesitas instalar
 nada. Dentro del visor, el botón **Guía** explica todo paso a paso.
 
-### En un ordenador con Windows, con icono
+### En Windows, sin Docker (recomendado — ~50 MB de RAM)
 
-Instala [Docker Desktop](https://www.docker.com/products/docker-desktop/), copia la carpeta de
-Extrude y haz doble clic en **Instalar Extrude.bat**. Crea un icono **Extrude** en el escritorio
-y en el menú Inicio que lo arranca todo y lo abre en su propia ventana, como una aplicación.
-Paso a paso: [docs/INSTALAR_WINDOWS.md](docs/INSTALAR_WINDOWS.md).
+- **Con instalador (`Extrude-Setup.exe`):** descarga el instalador desde **GitHub Releases** (o
+  desde los *Artifacts* del workflow *Release Windows Installer*). Doble clic → *Siguiente →
+  Instalar* (no necesita permisos de administrador, ni Docker, ni Python, ni Node; incluye
+  `dwg2dxf.exe` para abrir DWG directamente).
+- **Desde el repositorio (modo ligero):** haz doble clic en **`Abrir Extrude (Sin Docker).bat`**.
+  Arranca un único servidor local en `http://127.0.0.1:8765` que se detiene automáticamente al
+  cerrar la ventana (0 % CPU y 0 MB RAM cuando no lo usas).
 
-### En tu ordenador, con Docker (cualquier sistema)
+Tus proyectos convertidos se guardan de forma permanente en `%LOCALAPPDATA%\Extrude\proyectos` (no
+se borran al superar 10). Para activar Gemini u otros proveedores, pulsa **Claves IA** en la barra
+superior del propio visor (sin editar `.env` a mano).
+
+### En Windows o cualquier sistema, con Docker
 
 1. Instala y abre [Docker Desktop](https://www.docker.com/products/docker-desktop/).
-2. En la carpeta de Extrude, ejecuta:
+2. En la carpeta de Extrude, ejecuta (o haz doble clic en **Instalar Extrude.bat** en Windows,
+   ver [docs/INSTALAR_WINDOWS.md](docs/INSTALAR_WINDOWS.md)):
 
    ```sh
    docker compose up -d --build
@@ -72,8 +88,9 @@ GLB/GLTF.
 | Volver a arrancarlo, o actualizarlo tras descargar una versión nueva | `docker compose up -d --build` |
 | Ver si está funcionando | `docker compose ps` |
 
-Tus proyectos convertidos se guardan en Docker (los 10 más recientes). Las vistas y la biblioteca
-de imágenes se guardan **en tu navegador**: entra siempre por la misma dirección.
+Tus proyectos convertidos se conservan en el volumen de Docker (ya no se borran al pasar de 10).
+Las vistas y la biblioteca de imágenes se guardan **en tu navegador**: entra siempre por la misma
+dirección.
 
 ### Para desarrollar o contribuir
 
@@ -92,47 +109,35 @@ Ve a [Para desarrolladores y administración](#para-desarrolladores-y-administra
    pide los cambios con palabras en **Editar proyecto con IA**.
 4. **Encuadra y guarda vistas.** Mueve la cámara, elige fecha y hora del sol y pulsa **N** (o
    *Nueva vista*). Cada vista guarda cámara, sol, capas y entorno.
-5. **Presenta.** Desde cada vista: capturas **HD** o **4K**, imágenes con **IA** y la
-   **Biblioteca** con todo lo generado. El menú **Exportar** lleva el modelo a Blender y otros
-   programas.
+5. **Presenta.** Pulsa **Render IA** en la barra superior para generar renders fieles al modelo
+   (o variantes solares/materiales en 1 clic), edita zonas concretas con **Editar zona**, verifica
+   el encaje con **Comparar → Aristas 3D**, crea **vídeos (Google Veo o recorrido 3D gratuito)** y
+   exporta **láminas A3** desde la **Biblioteca**. El menú **Exportar** lleva el modelo a Blender.
 
 Atajos útiles: **F** encuadrar · **N** nueva vista · **M** medir · **Espacio** reproducir el día ·
-**Tab** ocultar paneles · doble clic para centrar en un punto.
+**H** ocultar paneles · doble clic de rueda para encuadrar todo.
 
-## Imágenes y edición con IA
+## Imágenes, vídeo y edición con IA
 
-La IA es **opcional** y la activa quien administra Extrude (o tú, si lo usas en tu ordenador).
-Cada consulta o generación puede tener coste en la cuenta del proveedor, y siempre ves lo que se
-va a enviar antes de confirmarlo.
+La IA es **opcional** y la activa quien administra Extrude (o tú, pulsando **Claves IA** en la
+barra superior cuando usas Extrude en tu ordenador). Cada consulta o generación puede tener coste
+en la cuenta del proveedor, y siempre ves lo que se va a enviar antes de confirmarlo.
 
 | Función | Qué hace | Proveedor |
 |---|---|---|
-| Generar imagen | Crea una imagen de presentación a partir de una o varias vistas | OpenAI (GPT Image) o Google Gemini |
-| Mejorar con Claude | Propone una redacción mejor del texto de la imagen, mirando tus vistas | Anthropic (Claude) |
+| Render IA / Edición selectiva | Crea renders fieles con mapa semántico automático, coherencia multivista, moodboard externo, variantes en 1 clic y edición por máscara 3D | Google Gemini (recomendado) u OpenAI (GPT Image) |
+| Vídeo con IA | Anima un render (4–8 s) o genera un vuelo fluido entre dos renders del proyecto (8 s) | Google Veo (misma `GEMINI_API_KEY`) |
+| Mejorar con Claude | Propone una redacción mejor del texto de la imagen mirando tus vistas y datos 3D reales | Anthropic (Claude) |
 | Editar proyecto con IA | Interpreta lo que escribes y propone cambios reales en el modelo | Claude u OpenAI |
 
-Claude no genera imágenes: redacta y edita. Para crear imágenes hace falta una clave de OpenAI o de
-Gemini.
+Claude no genera imágenes ni vídeo: redacta y edita. Con una sola clave de **Google Gemini
+(`GEMINI_API_KEY`)** activas tanto los renders de imágenes como los vídeos con Google Veo.
 
-**Consejos para mejores imágenes:** empieza con un **rol** («Actúa como visualizador
-arquitectónico…»), pide **edificios completos** (ventanas en todas las plantas, plantas bajas,
-cubiertas acabadas), añade **gente y vida urbana**, concreta **luz y clima**, deja marcada la
-**leyenda de capas** y usa un encuadre cercano a lo que quieres mostrar. La IA reinterpreta la
-escena: compárala siempre con la captura original.
-
-**Activarla en tu ordenador (Docker):** crea un archivo `.env` en la carpeta de Extrude con las
-claves que tengas, una por línea, y vuelve a ejecutar `docker compose up -d`:
-
-```
-ANTHROPIC_API_KEY=sk-ant-...
-OPENAI_API_KEY=sk-...
-GEMINI_API_KEY=...
-```
-
-Ese archivo no se comparte ni se sube a Git. Con el servidor de desarrollo también puedes elegir
-modelos y límites con variables `EXTRUDE_*` en el mismo `.env` (por ejemplo
-`EXTRUDE_ANTHROPIC_MODEL=claude-sonnet-5-5`); la lista completa está en
-[docs/EDICION_IA.md](docs/EDICION_IA.md) y [docs/VISTAS_E_IMAGENES.md](docs/VISTAS_E_IMAGENES.md).
+**Activarla en tu ordenador (sin tocar `.env`):** pulsa **Claves IA** en la barra superior de
+Extrude, pega tu clave y pulsa *Guardar claves* — se activa al instante sin reiniciar. (Si prefieres
+usar `.env` manual en Docker, también sigue funcionando con `GEMINI_API_KEY`, `OPENAI_API_KEY` y
+`ANTHROPIC_API_KEY`; ver [docs/EDICION_IA.md](docs/EDICION_IA.md) y
+[docs/VISTAS_E_IMAGENES.md](docs/VISTAS_E_IMAGENES.md).)
 
 ## Problemas frecuentes
 
