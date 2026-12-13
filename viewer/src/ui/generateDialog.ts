@@ -1244,7 +1244,16 @@ export class GenerateDialog {
       );
     }
 
+    const noProviderBanner =
+      this.info && !this.info.providers.some((p) => p.available)
+        ? this.note(
+            'Ningún proveedor de imágenes IA está activo todavía. Añade GEMINI_API_KEY (o OPENAI_API_KEY) en el archivo .env de Extrude y vuelve a abrir la aplicación.',
+            'is-warning',
+          )
+        : null;
+
     this.body.replaceChildren(
+      ...(noProviderBanner ? [noProviderBanner] : []),
       this.step(
         '1',
         this.localizedEdit ? 'Edición selectiva con máscara 3D' : `Vistas de origen (hasta ${max})`,

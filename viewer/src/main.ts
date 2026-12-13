@@ -175,6 +175,21 @@ const topbar = new TopBar(app, views, {
   onClose: () => closeModel(),
   onToggleZen: () => toggleZen(),
   onOpenLibrary: () => libraryDialog.open(),
+  onRenderAI: () => {
+    if (!app.hasModel) return;
+    let targetViewId = views.activeId ?? views.views[0]?.id;
+    if (!targetViewId) {
+      try {
+        const created = views.create();
+        targetViewId = created.id;
+        app.notify(`Vista «${created.name}» guardada para generar el render.`, 'info');
+      } catch (error) {
+        app.notify(String(error instanceof Error ? error.message : error), 'error');
+        return;
+      }
+    }
+    libraryActions.ctx.generate(targetViewId);
+  },
 });
 library.on(() => topbar.setLibraryCount(library.images.length));
 const viewsPanel = new ViewsPanel(app, views, frame, libraryActions, (viewId) =>

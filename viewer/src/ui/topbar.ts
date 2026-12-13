@@ -25,6 +25,8 @@ export interface TopBarHandlers {
   onToggleZen: () => void;
   /** Abre la biblioteca de vistas e imágenes del proyecto. */
   onOpenLibrary: () => void;
+  /** Lanza directamente «Render IA» desde la vista actual (creando vista si no hay ninguna). */
+  onRenderAI?: () => void;
 }
 
 /**
@@ -132,6 +134,16 @@ export class TopBar {
       h(
         'div',
         { class: 'topbar-right' },
+        handlers.onRenderAI
+          ? button({
+              label: 'Render IA',
+              icon: 'palette',
+              title: 'Generar render fotorrealista con IA desde la cámara actual',
+              variant: 'primary',
+              size: 'sm',
+              onClick: () => handlers.onRenderAI?.(),
+            })
+          : null,
         this.libraryButton(handlers),
         button({
           label: 'Guía',

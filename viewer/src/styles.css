@@ -19,14 +19,14 @@
   --bg-sunken: #d5dbe3;
 
   /* Líneas */
-  --border-subtle: #d3d9e1;
-  --border-focus: #c2cad6;
+  --border-subtle: #c3ccd7;
+  --border-focus: #a7b4c6;
   --border-active: #476185;
 
   /* Texto */
   --text-primary: #07112c;
-  --text-secondary: #526176;
-  --text-tertiary: #616e80;
+  --text-secondary: #435267;
+  --text-tertiary: #526176;
 
   /* Primario azul pizarra; naranja suave para foco y resplandor */
   --accent: #476185;
@@ -34,7 +34,7 @@
   --accent-sel: #cdd7e4;
   --on-accent: #ffffff;
   --accent-top: #476185;
-  --highlight: #e29578;
+  --highlight: #c86442;
   --highlight-soft: rgb(226 149 120 / 18%);
   --petrol: #476185;
   --petrol-soft: #e1e7ef;
@@ -79,7 +79,7 @@
   --accent-sel: #1e3163;
   --on-accent: #07112c;
   --accent-top: #8fa0b8;
-  --highlight: #e29578;
+  --highlight: #c86442;
   --highlight-soft: rgb(226 149 120 / 16%);
   --petrol: #8fa0b8;
   --petrol-soft: rgb(143 160 184 / 14%);

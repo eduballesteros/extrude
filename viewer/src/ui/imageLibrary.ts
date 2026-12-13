@@ -809,11 +809,35 @@ export class LibraryDialog {
     }
     if (groups.length === 0) {
       this.body.append(
-        h('p', {
-          class: 'library-note',
-          textContent:
-            'Aún no hay vistas. Encuadra el modelo y pulsa N (o «Nueva vista» en el panel Vistas); después podrás capturarla en HD o 4K y generar imágenes a partir de ella.',
-        }),
+        h(
+          'div',
+          { class: 'generate-suggestion' },
+          h('strong', { textContent: 'Aún no hay vistas ni renders en este proyecto' }),
+          h('p', {
+            class: 'library-note',
+            textContent:
+              'Guarda la cámara actual como primera vista y lanza directamente un render IA fiel al proyecto, o pulsa N en el visor para encuadrar varias vistas.',
+          }),
+          h(
+            'div',
+            { class: 'mat-row-actions' },
+            button({
+              label: 'Guardar vista actual y generar Render IA',
+              icon: 'palette',
+              variant: 'primary',
+              size: 'sm',
+              onClick: () => {
+                try {
+                  const created = ctx.views.create();
+                  this.close();
+                  ctx.generate(created.id);
+                } catch (error) {
+                  ctx.app.notify(message(error), 'error');
+                }
+              },
+            }),
+          ),
+        ),
       );
       return;
     }

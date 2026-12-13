@@ -37,8 +37,9 @@ export class StatsOverlay {
     this.element.dataset['fps'] = fps.toFixed(1);
     this.element.dataset['triangles'] = String(triangles);
     this.element.dataset['calls'] = String(calls);
-    this.fpsEl.textContent = fps.toFixed(0);
-    this.fpsEl.classList.toggle('is-low', fps < 30);
+    const idle = fps < 5;
+    this.fpsEl.textContent = idle ? 'reposo' : fps.toFixed(0);
+    this.fpsEl.classList.toggle('is-low', !idle && fps < 30);
     this.triEl.textContent = compactNumber(triangles);
     this.callsEl.textContent = String(calls);
   }
