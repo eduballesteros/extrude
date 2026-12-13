@@ -1,0 +1,57 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versión del instalador (ej. 1.1.0)'
+        required: false
+        default: '1.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-installer:
+    name: Build Extrude-Setup.exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: viewer/package-lock.json
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: '3.12'
+          enable-cache: true
+          cache-dependency-glob: pipeline/uv.lock
+      - name: Determine version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $v = "${{ github.ref_name }}".TrimStart('v')
+          } else {
+            $v = "${{ github.event.inputs.version }}"
+            if (-not $v) { $v = "1.1.0" }
+          }
+          echo "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Build Extrude-Setup.exe
+        shell: pwsh
+        run: .\windows\build-installer.ps1 -Version "${{ steps.ver.outputs.version }}"
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Extrude-Setup-${{ steps.ver.outputs.version }}
+          path: dist-installer/Extrude-Setup-*.exe
+      - name: Attach installer to GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-installer/Extrude-Setup-*.exe
+          generate_release_notes: true

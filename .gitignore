@@ -31,3 +31,9 @@ deploy/backups/
 viewer/public/draco/
 viewer/public/models/
 
+# Empaquetado nativo Windows (PyInstaller + Inno Setup)
+dist-desktop/
+dist-installer/
+pipeline/build/
+pipeline/*.spec
+

@@ -1,0 +1,140 @@
+"""Punto de entrada de la aplicación de escritorio nativa (empaquetada con PyInstaller).
+
+Sirve el visor compilado (`viewer/dist`) y la API local en `http://127.0.0.1:8765`, abre una
+ventana limpia de Edge/Chrome en modo aplicación (`--app=...`) y guarda proyectos y claves IA en
+`%LOCALAPPDATA%/Extrude/proyectos` (Windows) o `~/.local/share/extrude/proyectos`.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+from extrude.ai_planner import AiService, default_providers
+from extrude.image_gen import ImageService, default_image_providers
+from extrude.local_env import load_env_file
+from extrude.server import DEFAULT_PORT, create_server
+
+BROWSER_CANDIDATES = (
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+)
+
+
+def _bundle_root() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[3]
+
+
+def _default_jobs_dir() -> Path:
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        return Path(local_app) / "Extrude" / "proyectos"
+    return Path.home() / ".local" / "share" / "extrude" / "proyectos"
+
+
+def _static_dir(root: Path) -> Path:
+    for candidate in (
+        root / "viewer_dist",
+        root / "_internal" / "viewer_dist",
+        root / "viewer" / "dist",
+    ):
+        if (candidate / "index.html").is_file():
+            return candidate
+    return root / "viewer_dist"
+
+
+def _server_alive(url: str) -> bool:
+    try:
+        with urllib.request.urlopen(f"{url}/api/health", timeout=1.5) as resp:  # noqa: S310
+            return int(resp.status) == 200
+    except Exception:
+        return False
+
+
+def _open_window(url: str) -> subprocess.Popen[bytes] | None:
+    local_chrome = (
+        Path(os.environ["LOCALAPPDATA"]) / "Google" / "Chrome" / "Application" / "chrome.exe"
+        if "LOCALAPPDATA" in os.environ
+        else None
+    )
+    candidates = [*BROWSER_CANDIDATES, *([str(local_chrome)] if local_chrome else [])]
+    for path in candidates:
+        if Path(path).is_file():
+            return subprocess.Popen([path, f"--app={url}", "--start-maximized"])
+    edge = shutil.which("msedge") or shutil.which("chrome")
+    if edge:
+        return subprocess.Popen([edge, f"--app={url}", "--start-maximized"])
+    webbrowser.open(url)
+    return None
+
+
+def main() -> None:
+    root = _bundle_root()
+    port = DEFAULT_PORT
+    url = f"http://127.0.0.1:{port}"
+
+    # Si ya hay una instancia de Extrude en marcha, solo abre la ventana
+    if _server_alive(url):
+        _open_window(url)
+        return
+
+    # Añadir bin/ empaquetado (p. ej. dwg2dxf.exe) al PATH del proceso
+    bundled_bin = root / "bin"
+    if bundled_bin.is_dir():
+        os.environ["PATH"] = str(bundled_bin) + os.pathsep + os.environ.get("PATH", "")
+
+    jobs_dir = _default_jobs_dir()
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    env_file = jobs_dir / ".env"
+    if env_file.is_file():
+        load_env_file(env_file)
+
+    static = _static_dir(root)
+    server = create_server(
+        "127.0.0.1",
+        port,
+        jobs_dir=jobs_dir,
+        ai=AiService(default_providers()),
+        images=ImageService(jobs_dir / "_images", default_image_providers()),
+        static_dir=static if static.is_dir() else None,
+        env_file=env_file,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    for _ in range(30):
+        if _server_alive(url):
+            break
+        time.sleep(0.1)
+
+    started = time.monotonic()
+    proc = _open_window(url)
+    try:
+        if proc is not None:
+            proc.wait()
+            # Si el navegador delegó la ventana a un proceso ya abierto (<3 s), mantenemos el
+            # servidor activo hasta que el usuario cierre el proceso o la sesión.
+            if time.monotonic() - started < 3.0:
+                thread.join()
+        else:
+            thread.join()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
