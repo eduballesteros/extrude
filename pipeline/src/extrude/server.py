@@ -118,7 +118,7 @@ from extrude.materials_service import (
 )
 from extrude.node_tools import Compression
 from extrude.project_edit import apply_edit, parse_apply
-from extrude.project_state import LOCK
+from extrude.project_state import project_lock
 from extrude.video_gen import VideoService, default_video_providers
 
 DEFAULT_PORT = 8765
@@ -645,6 +645,27 @@ def _failed(store: JobStore, job_id: str, status: HTTPStatus, problem: str, fix:
     )
 
 
+CACHED_DXF = "input.cached.dxf"
+
+
+def _cached_dxf(job_dir: Path, source: Path) -> Path:
+    """Convierte un DWG a DXF una sola vez por trabajo y reutiliza la copia en reconversiones."""
+    if source.suffix.lower() != ".dwg":
+        return source
+    cached = job_dir / CACHED_DXF
+    try:
+        if cached.is_file() and cached.stat().st_mtime >= source.stat().st_mtime:
+            return cached
+    except OSError:
+        pass
+    with tempfile.TemporaryDirectory(prefix="extrude-dwg-") as workdir:
+        converted = ensure_dxf(source, Path(workdir))
+        partial = job_dir / f"{CACHED_DXF}.partial"
+        shutil.copy2(converted, partial)
+        partial.replace(cached)
+    return cached
+
+
 def _convert_job(
     job_id: str,
     job_dir: Path,
@@ -660,11 +681,13 @@ def _convert_job(
     config_path = job_dir / ("config.next.yaml" if replace else "config.yaml")
     out_dir = job_dir / ("out.next" if replace else "out")
     generated = config_text is None
+    if source.suffix.lower() == ".dwg" and on_phase is not None:
+        on_phase("dwg_to_dxf")
+    dxf_source = _cached_dxf(job_dir, source)
     if generated:
         if on_phase is not None:
             on_phase("draft_config")
-        with tempfile.TemporaryDirectory(prefix="extrude-") as workdir:
-            config_text = draft_config(read_dxf(ensure_dxf(source, Path(workdir))), Path(name).name)
+        config_text = draft_config(read_dxf(dxf_source), Path(name).name)
     if config_text is None:  # draft_config siempre devuelve texto; para el tipado
         raise RequestError(HTTPStatus.INTERNAL_SERVER_ERROR, "Sin configuración.", "Reintenta.")
     tiles = _number(params, "tiles")
@@ -676,7 +699,7 @@ def _convert_job(
         config_path.write_text(config_text, encoding="utf-8")
         config = load_config(config_path)  # también traduce errores YAML con línea y columna
         options = ConvertOptions(config, out_dir, tiles, compression, on_phase=on_phase)
-        result = convert(source, options)
+        result = convert(dxf_source, options)
     except BaseException:
         if replace:  # el resultado anterior queda intacto
             shutil.rmtree(out_dir, ignore_errors=True)
@@ -704,7 +727,7 @@ def _convert_job(
         # Bajo el candado del proyecto: nadie lee ni escribe `out/` durante el relevo. El
         # resultado anterior (modelo, materiales y ediciones incluidos) se guarda para poder
         # recuperarlo; solo se conserva uno.
-        with LOCK:
+        with project_lock(job_dir):
             previous = job_dir / PREVIOUS_OUT
             shutil.rmtree(previous, ignore_errors=True)
             (job_dir / "out").rename(previous)
@@ -926,7 +949,7 @@ def restore_previous(job_dir: Path) -> None:
         raise ExtrudeError(
             "No hay un resultado anterior que recuperar.", "Solo se guarda el de la última vez."
         )
-    with LOCK:
+    with project_lock(job_dir):
         swap = job_dir / "out.swap"
         shutil.rmtree(swap, ignore_errors=True)
         (job_dir / "out").rename(swap)
@@ -1076,7 +1099,7 @@ def make_handler(
                 self._error(HTTPStatus.NOT_FOUND, "Trabajo desconocido.", "Revisa el id.")
                 return
             try:
-                with LOCK:
+                with project_lock(out):
                     status = project_status(out, job_id)
                     name = Path(urlparse(status["modelUrl"]).path).name
                     path = export_compressed(out, out / name, method, status["revision"])
@@ -1522,7 +1545,7 @@ def make_handler(
                 return
             if what == "layers-config":
                 try:
-                    with LOCK:
+                    with project_lock(job_dir):
                         payload = layers_config(job_dir, job_id)
                 except ExtrudeError as exc:
                     self._error(HTTPStatus.UNPROCESSABLE_ENTITY, exc.problem, exc.fix)
@@ -1532,7 +1555,7 @@ def make_handler(
                 return
             if what == "review":
                 try:
-                    with LOCK:
+                    with project_lock(job_dir):
                         payload = project_review(job_dir, job_id)
                 except (OSError, ValueError):
                     self._error(
@@ -1547,7 +1570,7 @@ def make_handler(
                 payload["busy"] = store.is_active(job_id)
                 self._json(HTTPStatus.OK, payload)
                 return
-            with LOCK:
+            with project_lock(job_dir):
                 result = job_result(job_dir, job_id)
             if result is None or store.is_active(job_id):
                 self._error(
@@ -1568,7 +1591,7 @@ def make_handler(
                 return
             try:
                 restore_previous(job_dir)
-                with LOCK:
+                with project_lock(job_dir):
                     result = job_result(job_dir, job_id)
             except ExtrudeError as exc:
                 self._error(HTTPStatus.CONFLICT, exc.problem, exc.fix)
@@ -1887,7 +1910,7 @@ def make_handler(
                     self._json(HTTPStatus.OK, status)
                 return
             if len(parts) >= 4 and parts[:2] == ["api", "jobs"]:
-                with LOCK:
+                with project_lock(settings.jobs_dir / parts[2]):
                     found = store.file(parts[2], "/".join(parts[3:]))
                     if found is None:
                         self._error(

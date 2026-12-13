@@ -347,7 +347,7 @@ class _Walker:
         closed = curve.is_closed
         if closed and len(points) > 1:
             points = points[:-1]
-        if len(points) < 2 or bool(np.allclose(points, points[0], atol=1e-9)):
+        if len(points) < 2 or bool(np.allclose(points, points[0], rtol=0.0, atol=1e-9)):
             return
         self._emit(PolylineFeature(layer, points, closed, self._source(entity, ctx)))
 

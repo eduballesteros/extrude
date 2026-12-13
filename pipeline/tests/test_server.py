@@ -352,3 +352,37 @@ def test_failed_write_does_not_leave_a_reserved_job(
         srv.start_job(store, b"0\nEOF\n", "plano.dxf")
     assert store.active_count == 0
     assert list((tmp_path / "jobs").iterdir()) == []
+
+
+def test_project_lock_isolates_projects_and_shares_job_and_out(tmp_path: Path) -> None:
+    from extrude.project_state import project_lock
+
+    job_a = tmp_path / "job_a"
+    job_b = tmp_path / "job_b"
+    (job_a / "out").mkdir(parents=True)
+    (job_b / "out").mkdir(parents=True)
+    assert project_lock(job_a) is project_lock(job_a / "out")
+    assert project_lock(job_a) is not project_lock(job_b)
+
+
+def test_cached_dxf_converts_dwg_only_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from extrude import server as srv
+
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+    dwg = job_dir / "input.dwg"
+    dwg.write_bytes(b"dwg-fake")
+    calls = 0
+
+    def fake_ensure(source: Path, workdir: Path) -> Path:
+        nonlocal calls
+        calls += 1
+        out = workdir / "converted.dxf"
+        out.write_text("0\nEOF\n", encoding="utf-8")
+        return out
+
+    monkeypatch.setattr(srv, "ensure_dxf", fake_ensure)
+    first = srv._cached_dxf(job_dir, dwg)
+    second = srv._cached_dxf(job_dir, dwg)
+    assert first == second == job_dir / srv.CACHED_DXF
+    assert calls == 1

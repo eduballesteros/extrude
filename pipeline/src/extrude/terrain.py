@@ -41,11 +41,16 @@ GROUND_TOLERANCE_M = 1.0  # base sobre el terreno o cubierta bajo él: más de e
 
 class TerrainSurface:
     def __init__(self, points: NDArray[np.float64]) -> None:
-        """`points`: (N, 3) en metros; se triangula en XY (Delaunay)."""
-        xy, z = points[:, :2], points[:, 2]
-        self._delaunay = Delaunay(xy)
+        """`points`: (N, 3) en metros; se triangula en XY local (Delaunay) para no perder
+        precisión en coordenadas UTM."""
+        xy = np.asarray(points[:, :2], dtype=np.float64)
+        z = np.asarray(points[:, 2], dtype=np.float64)
+        self._origin = xy.mean(axis=0)
+        local = xy - self._origin
+        self._xy = xy
+        self._delaunay = Delaunay(local)
         self._linear = LinearNDInterpolator(self._delaunay, z)
-        self._nearest = NearestNDInterpolator(xy, z)
+        self._nearest = NearestNDInterpolator(local, z)
         self._triangles = shapely.polygons(xy[self._delaunay.simplices])
         self._boundaries = shapely.boundary(self._triangles)
         self._tree = shapely.STRtree(self._triangles)
@@ -66,11 +71,11 @@ class TerrainSurface:
         return float(z.min()), float(z.max())
 
     def height(self, xy: NDArray[np.float64]) -> NDArray[np.float64]:
-        xy = np.asarray(xy, dtype=np.float64)[:, :2]
-        z: NDArray[np.float64] = np.asarray(self._linear(xy), dtype=np.float64)
+        local = np.asarray(xy, dtype=np.float64)[:, :2] - self._origin
+        z: NDArray[np.float64] = np.asarray(self._linear(local), dtype=np.float64)
         outside = np.isnan(z)
         if outside.any():
-            z[outside] = self._nearest(xy[outside])
+            z[outside] = self._nearest(local[outside])
         return z
 
     def covers(self, polygon: Polygon) -> bool:
@@ -87,9 +92,12 @@ class TerrainSurface:
         candidates = self._tree.query(polygon, predicate="intersects")
         rings = [polygon.exterior, *polygon.interiors]
         z = [self.height(self._densify(LineString(ring.coords), candidates)) for ring in rings]
-        inside = self._linear.points[shapely.contains_xy(polygon, *self._linear.points.T)]
-        if len(inside):
-            z.append(self.height(inside))
+        if len(candidates):
+            vert_ids = np.unique(self._delaunay.simplices[candidates])
+            cand_xy = self._xy[vert_ids]
+            inside = cand_xy[shapely.contains_xy(polygon, *cand_xy.T)]
+            if len(inside):
+                z.append(self.height(inside))
         values = np.concatenate(z)
         return float(values.min()), float(values.max())
 

@@ -22,7 +22,7 @@ from extrude.master import editable_base
 from extrude.material_library import DEFAULT_LIBRARY, MaterialLibrary
 from extrude.materiality import MaterialPlan, parse_plan, validate_plan
 from extrude.materialize import GlbData, check_base, glb_catalog, materialize
-from extrude.project_state import LOCK, ProjectState, write_atomic
+from extrude.project_state import ProjectState, project_lock, write_atomic
 from extrude.textures import PATTERNS, texture
 
 BASE_GLB = "model.glb"
@@ -115,7 +115,7 @@ def apply_plan(
     Confirmar crea una revisión del proyecto (deshacer/rehacer, ver project_state.py)."""
     editable_base(out_dir)  # maestro sin comprimir (comprimidos y teselados incluidos)
     plan = _parse(body)
-    with LOCK:
+    with project_lock(out_dir):
         state = _project(out_dir)
         if expect is not None and not preview and state.current != expect:
             raise StaleRevision(state.current, expect)
@@ -171,7 +171,7 @@ class StaleRevision(ExtrudeError):  # noqa: N818
 
 
 def project_status(out_dir: Path, job_id: str) -> dict[str, Any]:
-    with LOCK:
+    with project_lock(out_dir):
         return _project(out_dir).public(job_id)
 
 
@@ -180,7 +180,7 @@ def step(out_dir: Path, job_id: str, *, forward: bool, expect: str | None = None
 
     Con `expect`, solo actúa si la revisión actual es esa (compensar una confirmación concreta
     nunca deshace cambios posteriores de otra pestaña o usuario)."""
-    with LOCK:
+    with project_lock(out_dir):
         state = _project(out_dir)
         if expect is not None and state.current != expect:
             raise StaleRevision(state.current, expect)

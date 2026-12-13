@@ -69,3 +69,23 @@ def test_building_over_a_valley_sits_at_the_lowest_ground(tmp_path: Path) -> Non
     (building,) = build_scene(read_dxf(path), config).layers["E"].objects
     assert building.mesh.vertices[:, 2].min() == pytest.approx(0.0)  # no 8 m en el aire
     assert building.mesh.vertices[:, 2].max() == pytest.approx(6.0)
+
+
+def test_utm_terrain_preserves_precision_and_interior_peak() -> None:
+    ox, oy = 500_000.0, 4_140_000.0
+    pts = np.array(
+        [
+            [ox, oy, 100.0],
+            [ox + 20.0, oy, 100.0],
+            [ox + 20.0, oy + 20.0, 100.0],
+            [ox, oy + 20.0, 100.0],
+            [ox + 10.0, oy + 10.0, 105.5],  # pico interior
+        ],
+        dtype=np.float64,
+    )
+    surface = TerrainSurface(pts)
+    assert surface.height(np.array([[ox + 10.0, oy + 10.0]]))[0] == pytest.approx(105.5, abs=1e-6)
+    poly = Polygon([(ox + 2, oy + 2), (ox + 18, oy + 2), (ox + 18, oy + 18), (ox + 2, oy + 18)])
+    lo, hi = surface.range_under(poly)
+    assert lo == pytest.approx(101.1, abs=1e-3)
+    assert hi == pytest.approx(105.5, abs=1e-6)

@@ -35,7 +35,21 @@ MATERIALIZED_GLB = "model.materialized.glb"
 REVISIONS_DIR = "revisions"
 HISTORY_DIR = "materials"
 
-LOCK = threading.RLock()  # una escritura de proyecto a la vez por proceso
+LOCK = threading.RLock()  # compatibilidad; usar project_lock(path) para aislamiento por proyecto
+_LOCKS_GUARD = threading.Lock()
+_PROJECT_LOCKS: dict[Path, threading.RLock] = {}
+
+
+def project_lock(path: Path) -> threading.RLock:
+    """Devuelve un RLock exclusivo para el proyecto asociado a `path` (job_dir o out/)."""
+    resolved = path.resolve()
+    key = resolved.parent if resolved.name in ("out", "out.next", "out.prev") else resolved
+    with _LOCKS_GUARD:
+        lock = _PROJECT_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _PROJECT_LOCKS[key] = lock
+        return lock
 
 
 @dataclass

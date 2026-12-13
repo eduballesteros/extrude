@@ -66,7 +66,7 @@ from extrude.materiality import (
     validate_plan,
 )
 from extrude.materialize import GlbData, glb_catalog, materialize
-from extrude.project_state import LOCK, write_atomic
+from extrude.project_state import project_lock, write_atomic
 from extrude.viewer_contract import ViewerContractError, validate_effects
 
 PREVIEW_GLB = "model.preview.glb"
@@ -133,7 +133,7 @@ def apply_edit(
     library: MaterialLibrary = DEFAULT_LIBRARY,
 ) -> dict[str, Any]:
     out = job_dir / "out"
-    with LOCK:
+    with project_lock(out):
         stored = load_stored_plan(job_dir, request.planId)
         project = load_project(out)
         current = project.state.current

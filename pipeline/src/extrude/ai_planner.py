@@ -54,7 +54,7 @@ from extrude.master import editable_base
 from extrude.material_library import DEFAULT_LIBRARY, MaterialLibrary, MaterialPreset
 from extrude.materiality import MaterialPlan, Origin, parse_plan
 from extrude.materialize import GlbData, check_base, glb_catalog
-from extrude.project_state import LOCK, ProjectState
+from extrude.project_state import ProjectState, project_lock
 from extrude.surfaces import Surface
 
 PLAN_SCHEMA_VERSION = 2
@@ -419,7 +419,7 @@ class Project:
 
 
 def load_project(out_dir: Path) -> Project:
-    with LOCK:
+    with project_lock(out_dir):
         return _load_project(out_dir)
 
 
