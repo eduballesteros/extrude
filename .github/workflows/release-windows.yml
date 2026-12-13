@@ -49,9 +49,16 @@ jobs:
         with:
           name: Extrude-Setup-${{ steps.ver.outputs.version }}
           path: dist-installer/Extrude-Setup-*.exe
+      - name: Stable name for the README download link
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        # releases/latest/download/Extrude-Setup.exe apunta siempre a la última versión
+        run: Copy-Item dist-installer/Extrude-Setup-${{ steps.ver.outputs.version }}.exe dist-installer/Extrude-Setup.exe
       - name: Attach installer to GitHub Release
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
-          files: dist-installer/Extrude-Setup-*.exe
+          files: |
+            dist-installer/Extrude-Setup-*.exe
+            dist-installer/Extrude-Setup.exe
           generate_release_notes: true

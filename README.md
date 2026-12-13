@@ -13,6 +13,8 @@ en un **modelo 3D que puedes recorrer en el navegador**: con terreno, sol real s
 lugar, materiales, vistas guardadas, capturas en HD y 4K e imágenes de presentación generadas con
 IA. Todo desde el visor web, sin instalar programas de 3D.
 
+<p align="center"><a href="https://github.com/eduballesteros/extrude/releases/latest/download/Extrude-Setup.exe"><strong>⬇ Descargar Extrude para Windows</strong></a> · <a href="https://github.com/eduballesteros/extrude/releases">Todas las versiones</a></p>
+
 [Empezar](#empezar) · [Cómo se trabaja](#cómo-se-trabaja) · [IA](#imágenes-y-edición-con-ia) ·
 [Problemas frecuentes](#problemas-frecuentes) · [Limitaciones](#limitaciones) ·
 [Para desarrolladores](#para-desarrolladores-y-administración)
@@ -54,10 +56,11 @@ nada. Dentro del visor, el botón **Guía** explica todo paso a paso.
 
 ### En Windows, sin Docker (recomendado — ~50 MB de RAM)
 
-- **Con instalador (`Extrude-Setup.exe`):** descarga el instalador desde **GitHub Releases** (o
-  desde los *Artifacts* del workflow *Release Windows Installer*). Doble clic → *Siguiente →
-  Instalar* (no necesita permisos de administrador, ni Docker, ni Python, ni Node; incluye
-  `dwg2dxf.exe` para abrir DWG directamente).
+- **Con instalador:** **[descarga `Extrude-Setup.exe`](https://github.com/eduballesteros/extrude/releases/latest/download/Extrude-Setup.exe)** (última versión, ~90 MB).
+  Doble clic → *Siguiente → Instalar*: no necesita permisos de administrador, ni Docker, ni Python,
+  ni Node (incluye Node.js y `dwg2dxf.exe` para abrir DWG directamente). El instalador aún no está
+  firmado: si Windows muestra *«Windows protegió su PC»*, pulsa *Más información → Ejecutar de todas
+  formas*.
 - **Desde el repositorio (modo ligero):** haz doble clic en **`Abrir Extrude (Sin Docker).bat`**.
   Arranca un único servidor local en `http://127.0.0.1:8765` que se detiene automáticamente al
   cerrar la ventana (0 % CPU y 0 MB RAM cuando no lo usas).
