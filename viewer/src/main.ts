@@ -30,6 +30,7 @@ import { ConversionDestination } from './convert/destination';
 import { type LoadedModel, ModelDownloadError } from './scene/loader';
 import { FrameOverlay } from './ui/frameOverlay';
 import type { GenerateDialog } from './ui/generateDialog';
+import { KeysDialog } from './ui/keysDialog';
 import type { VideoDialog } from './ui/videoDialog';
 import { LibraryActions, LibraryDialog } from './ui/imageLibrary';
 import { Inspector } from './ui/inspector';
@@ -171,10 +172,12 @@ function loadVideoDialog(): Promise<VideoDialog> {
 const libraryDialog = new LibraryDialog(libraryActions);
 
 const frame = new FrameOverlay(viewport);
+const keysDialog = new KeysDialog(destination.server, (text, kind) => app.notify(text, kind));
 const topbar = new TopBar(app, views, {
   onClose: () => closeModel(),
   onToggleZen: () => toggleZen(),
   onOpenLibrary: () => libraryDialog.open(),
+  onOpenKeys: () => keysDialog.open(),
   onRenderAI: () => {
     if (!app.hasModel) return;
     let targetViewId = views.activeId ?? views.views[0]?.id;

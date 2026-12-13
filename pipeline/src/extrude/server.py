@@ -62,6 +62,7 @@ import binascii
 import contextlib
 import json
 import math
+import mimetypes
 import queue
 import re
 import shutil
@@ -99,6 +100,7 @@ from extrude.layer_heights import (
     current_heights,
     describe,
 )
+from extrude.local_env import PROVIDER_KEYS, keys_status, save_env_keys
 from extrude.master import (
     MASTER_GLB,
     decompress_to_master,
@@ -267,6 +269,10 @@ class ServerSettings:
     trust_forwarded: bool = False
     # Modo multiusuario (--shared): cuentas, sesiones, permisos y límites (access.py)
     shared: SharedMode | None = field(default=None, compare=False)
+    # Directorio del visor compilado (viewer/dist) para modo escritorio sin Docker/Caddy
+    static_dir: Path | None = None
+    # Archivo .env local donde se guardan las claves IA desde la interfaz (solo modo local)
+    env_file: Path | None = None
 
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -1751,6 +1757,72 @@ def make_handler(
             except ImageError as exc:
                 self._image_error(exc)
 
+        def _serve_static(self, raw_path: str) -> bool:
+            """Sirve archivos estáticos del visor (`--static`) sin necesidad de Docker ni Caddy."""
+            root = settings.static_dir
+            if root is None or raw_path.startswith("/api/"):
+                return False
+            rel = raw_path.lstrip("/") or "index.html"
+            base = root.resolve()
+            try:
+                target = (base / rel).resolve()
+            except OSError:
+                return False
+            if not target.is_relative_to(base):
+                return False
+            if target.is_dir():
+                target = target / "index.html"
+            if not target.is_file():
+                return False
+            mime, _ = mimetypes.guess_type(target.name)
+            if target.suffix.lower() == ".wasm":
+                mime = "application/wasm"
+            elif target.suffix.lower() in (".js", ".mjs"):
+                mime = "application/javascript; charset=utf-8"
+            elif target.suffix.lower() == ".css":
+                mime = "text/css; charset=utf-8"
+            elif target.suffix.lower() == ".html":
+                mime = "text/html; charset=utf-8"
+            data = target.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self._cors()
+            self.send_header("Content-Type", mime or "application/octet-stream")
+            cache = "no-cache" if target.suffix.lower() == ".html" else "public, max-age=3600"
+            self.send_header("Cache-Control", cache)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return True
+
+        def _keys_get(self) -> None:
+            if settings.shared is not None:
+                self._json(HTTPStatus.OK, {"editable": False, "keys": keys_status()})
+                return
+            self._json(HTTPStatus.OK, {"editable": True, "keys": keys_status()})
+
+        def _keys_post(self) -> None:
+            if settings.shared is not None:
+                self._error(
+                    HTTPStatus.FORBIDDEN,
+                    "En modo compartido las claves se configuran solo en el servidor.",
+                    "Define las variables en el entorno de despliegue.",
+                )
+                return
+            body = self._json_body(16 * 1024)
+            if body is None:
+                return
+            updates: dict[str, str | None] = {}
+            for key, val in body.items():
+                if key not in PROVIDER_KEYS:
+                    continue
+                if val is not None and not isinstance(val, str):
+                    self._error(HTTPStatus.BAD_REQUEST, "Clave no válida.", "Envía texto.")
+                    return
+                updates[key] = val
+            target = settings.env_file or (settings.jobs_dir / ".env")
+            status = save_env_keys(target, updates)
+            self._json(HTTPStatus.OK, {"editable": True, "keys": status})
+
         # --- generación de vídeo ---------------------------------------------
         def _video_get(self, job_id: str, tail: str | None) -> None:
             try:
@@ -1842,6 +1914,9 @@ def make_handler(
 
                 self._json(HTTPStatus.OK, {"projects": list_projects(settings.jobs_dir, visible)})
                 return
+            if parts == ["api", "settings", "keys"]:
+                self._keys_get()
+                return
             if parts == ["api", "images", "providers"]:
                 self._json(HTTPStatus.OK, gallery.providers_payload())
                 return
@@ -1923,6 +1998,8 @@ def make_handler(
                     file_bytes = path.read_bytes()
                 self._bytes(file_bytes, content_type)
                 return
+            if self._serve_static(urlparse(self.path).path):
+                return
             self._error(
                 HTTPStatus.NOT_FOUND, "Ruta desconocida.", "Usa /api/health o /api/convert."
             )
@@ -1934,6 +2011,9 @@ def make_handler(
                 return
             if url.path.startswith("/api/auth/") or url.path.endswith("/access"):
                 self._auth_post(url.path)
+                return
+            if url.path == "/api/settings/keys":
+                self._keys_post()
                 return
             if url.path.startswith("/api/images/"):
                 self._image_post(url.path)
@@ -2083,6 +2163,8 @@ def create_server(
     videos: VideoService | None = None,
     allowed_hosts: tuple[str, ...] = (),
     trust_forwarded: bool = False,
+    static_dir: Path | None = None,
+    env_file: Path | None = None,
 ) -> ThreadingHTTPServer:
     root = jobs_dir or Path(tempfile.gettempdir()) / "extrude-jobs"
     loopback = host_name(host) in LOOPBACK_HOSTS
@@ -2094,6 +2176,8 @@ def create_server(
         allowed_hosts=frozenset(host_name(h) for h in allowed_hosts if h.strip()),
         trust_forwarded=trust_forwarded,
         shared=shared,
+        static_dir=static_dir,
+        env_file=env_file,
     )
     store = JobStore(root)
     if shared is not None:

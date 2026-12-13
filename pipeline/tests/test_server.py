@@ -386,3 +386,50 @@ def test_cached_dxf_converts_dwg_only_once(tmp_path: Path, monkeypatch: pytest.M
     second = srv._cached_dxf(job_dir, dwg)
     assert first == second == job_dir / srv.CACHED_DXF
     assert calls == 1
+
+
+def test_static_serving_and_local_keys_endpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    import urllib.request
+
+    static = tmp_path / "dist"
+    static.mkdir()
+    (static / "index.html").write_text("<h1>Extrude</h1>", encoding="utf-8")
+    (tmp_path / "secret.txt").write_text("nope", encoding="utf-8")
+    env_path = tmp_path / "local.env"
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    srv = create_server(
+        "127.0.0.1",
+        0,
+        jobs_dir=tmp_path / "jobs",
+        static_dir=static,
+        env_file=env_path,
+    )
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        with urllib.request.urlopen(f"{base}/") as resp:  # noqa: S310
+            assert resp.status == 200
+            assert b"<h1>Extrude</h1>" in resp.read()
+        with urllib.request.urlopen(f"{base}/api/settings/keys") as resp:  # noqa: S310
+            data = json.loads(resp.read())
+            assert data["editable"] is True
+            assert data["keys"]["GEMINI_API_KEY"] is False
+
+        req = urllib.request.Request(  # noqa: S310
+            f"{base}/api/settings/keys",
+            data=json.dumps({"GEMINI_API_KEY": "AIza-test-local-key"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:  # noqa: S310
+            saved = json.loads(resp.read())
+            assert saved["keys"]["GEMINI_API_KEY"] is True
+            assert "AIza-test-local-key" not in json.dumps(saved)
+        assert "GEMINI_API_KEY=AIza-test-local-key" in env_path.read_text(encoding="utf-8")
+    finally:
+        srv.shutdown()
+        srv.server_close()

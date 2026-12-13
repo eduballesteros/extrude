@@ -27,6 +27,8 @@ export interface TopBarHandlers {
   onOpenLibrary: () => void;
   /** Lanza directamente «Render IA» desde la vista actual (creando vista si no hay ninguna). */
   onRenderAI?: () => void;
+  /** Abre la configuración local de claves de IA (sin editar .env a mano). */
+  onOpenKeys?: () => void;
 }
 
 /**
@@ -145,6 +147,16 @@ export class TopBar {
             })
           : null,
         this.libraryButton(handlers),
+        handlers.onOpenKeys
+          ? button({
+              label: 'Claves IA',
+              icon: 'settings',
+              title: 'Configurar GEMINI_API_KEY u otras claves de IA en este equipo',
+              variant: 'ghost',
+              size: 'sm',
+              onClick: () => handlers.onOpenKeys?.(),
+            })
+          : null,
         button({
           label: 'Guía',
           icon: 'info',

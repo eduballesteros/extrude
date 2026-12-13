@@ -72,3 +72,53 @@ def load_env_file(path: Path, environ: MutableMapping[str, str] | None = None) -
         env[name] = value
         loaded.append(name)
     return sorted(loaded)
+
+
+def keys_status(environ: MutableMapping[str, str] | None = None) -> dict[str, bool]:
+    """Indica qué claves de proveedores IA están configuradas (nunca devuelve sus valores)."""
+    env = os.environ if environ is None else environ
+    return {name: bool(env.get(name, "").strip()) for name in sorted(PROVIDER_KEYS)}
+
+
+def save_env_keys(
+    path: Path,
+    updates: dict[str, str | None],
+    environ: MutableMapping[str, str] | None = None,
+) -> dict[str, bool]:
+    """Guarda o borra claves de IA en `path` (atómico) y actualiza `environ` al vuelo."""
+    env = os.environ if environ is None else environ
+    filtered: dict[str, str] = {}
+    for name, raw in updates.items():
+        if name not in PROVIDER_KEYS:
+            continue
+        cleaned = (raw or "").strip().replace("\r", "").replace("\n", "")
+        filtered[name] = cleaned
+
+    existing_lines = path.read_text(encoding="utf-8-sig").splitlines() if path.is_file() else []
+    out_lines: list[str] = []
+    handled: set[str] = set()
+    for line in existing_lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            key = stripped.partition("=")[0].removeprefix("export ").strip()
+            if key in filtered:
+                handled.add(key)
+                if filtered[key]:
+                    out_lines.append(f"{key}={filtered[key]}")
+                continue
+        out_lines.append(line)
+    for key, val in filtered.items():
+        if key not in handled and val:
+            out_lines.append(f"{key}={val}")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(f"{path.name}.partial")
+    partial.write_text("\n".join(out_lines) + ("\n" if out_lines else ""), encoding="utf-8")
+    partial.replace(path)
+
+    for key, val in filtered.items():
+        if val:
+            env[key] = val
+        else:
+            env.pop(key, None)
+    return keys_status(env)

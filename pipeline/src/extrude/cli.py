@@ -186,6 +186,13 @@ def serve(
     no_env_file: Annotated[
         bool, typer.Option("--no-env-file", help="No leer claves de ningún archivo .env")
     ] = False,
+    static: Annotated[
+        Path | None,
+        typer.Option(
+            "--static",
+            help="Directorio del visor compilado (viewer/dist) para servir la app sin Docker",
+        ),
+    ] = None,
 ) -> None:
     """Servidor local para que el visor convierta DWG/DXF arrastrándolos."""
     from extrude.access import AccessControl, Accounts, SharedMode
@@ -193,6 +200,7 @@ def serve(
     from extrude.image_gen import ImageService, default_image_providers
     from extrude.local_env import find_env_file, load_env_file
 
+    resolved_env: Path | None = None
     if not no_env_file:
         with _user_errors():
             if env_file is not None and not env_file.is_file():
@@ -200,6 +208,11 @@ def serve(
                     f"No existe el archivo de claves {env_file}.", "Revisa la ruta de --env-file."
                 )
             found = env_file or find_env_file(Path.cwd())
+            if found is None and jobs_dir is not None and (jobs_dir / ".env").is_file():
+                found = jobs_dir / ".env"
+            resolved_env = found or (
+                jobs_dir / ".env" if jobs_dir is not None else Path.cwd() / ".env"
+            )
             if found is not None:
                 loaded = load_env_file(found)
                 names = ", ".join(loaded) if loaded else "ninguna nueva (vacías o ya definidas)"
@@ -230,6 +243,8 @@ def serve(
             ),
             allowed_hosts=tuple(allowed_host or ()),
             trust_forwarded=trust_forwarded,
+            static_dir=static,
+            env_file=resolved_env,
         )
     if mode is not None:
         typer.echo(f"Modo compartido: {len(mode.accounts.names())} usuarios; sesión obligatoria.")
