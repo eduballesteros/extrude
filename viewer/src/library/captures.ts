@@ -15,7 +15,11 @@ import {
   imageFilename,
   type ImageLibrary,
   type LibraryImage,
+  MAX_PHOTO_BYTES,
   type NewImage,
+  PHOTO_TYPES,
+  PHOTO_VIEW_ID,
+  PHOTO_VIEW_NAME,
   PRESET_BOX,
 } from './images';
 
@@ -157,6 +161,63 @@ export class Captures {
       blob,
       date,
     );
+  }
+
+  /**
+   * Importa fotos reales (dron, solar, entorno) a la biblioteca, tal cual: sirven de fotogramas
+   * para animarlas o para un vuelo de dron. Devuelve las añadidas y los problemas, por archivo.
+   */
+  async importPhotos(
+    files: readonly File[],
+  ): Promise<{ added: LibraryImage[]; problems: string[] }> {
+    const project = this.project;
+    if (!project) throw new Error('Abre un proyecto antes de importar fotos.');
+    const added: LibraryImage[] = [];
+    const problems: string[] = [];
+    for (const file of files) {
+      if (!(PHOTO_TYPES as readonly string[]).includes(file.type)) {
+        problems.push(`${file.name}: solo se admiten JPG, PNG o WebP.`);
+        continue;
+      }
+      if (file.size > MAX_PHOTO_BYTES) {
+        problems.push(`${file.name}: supera ${MAX_PHOTO_BYTES / 1024 / 1024} MB.`);
+        continue;
+      }
+      try {
+        const facts = await inspectImage(file);
+        const date = new Date();
+        const name = file.name.replace(/\.[^.]+$/, '') || 'foto';
+        added.push(
+          await this.library.add(
+            {
+              project,
+              viewId: PHOTO_VIEW_ID,
+              viewName: PHOTO_VIEW_NAME,
+              kind: 'photo',
+              width: facts.width,
+              height: facts.height,
+              mime: file.type,
+              thumbnail: facts.thumbnail,
+              originalName: file.name,
+              filename: imageFilename({
+                project,
+                view: name,
+                kind: 'photo',
+                width: facts.width,
+                height: facts.height,
+                mime: file.type,
+                date,
+              }),
+            },
+            file,
+            date,
+          ),
+        );
+      } catch (error) {
+        problems.push(`${file.name}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return { added, problems };
   }
 
   /** Guarda en la biblioteca la imagen que devolvió el proveedor, tal cual llegó. */

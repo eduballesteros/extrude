@@ -7,6 +7,8 @@ import {
   type ImageStorage,
   memoryStorage,
   type NewImage,
+  PHOTO_VIEW_ID,
+  PHOTO_VIEW_NAME,
   resolutionLabel,
 } from './images';
 
@@ -142,6 +144,42 @@ describe('ImageLibrary', () => {
     // Borrar el resultado de IA no borra la captura ni la vista
     await library.remove(ai.id);
     expect(library.forView('v1').map((i) => i.id)).toEqual([capture.id]);
+  });
+
+  it('las fotos reales importadas forman su propio grupo, nunca «vista eliminada»', async () => {
+    const library = new ImageLibrary(memoryStorage());
+    await library.open('p');
+    await library.add(image({ project: 'p' }), blob());
+    await library.add(image({ project: 'p', viewId: 'gone', viewName: 'Antigua' }), blob());
+    const photo = await library.add(
+      image({
+        project: 'p',
+        kind: 'photo',
+        viewId: PHOTO_VIEW_ID,
+        viewName: PHOTO_VIEW_NAME,
+        originalName: 'DJI_0042.JPG',
+        mime: 'image/jpeg',
+      }),
+      blob(),
+    );
+    const groups = library.groups([{ id: 'v1', name: 'Vista 1' }]);
+    expect(groups.map((g) => [g.viewName, g.orphan, g.images.length])).toEqual([
+      ['Vista 1', false, 1],
+      [PHOTO_VIEW_NAME, false, 1],
+      ['Antigua', true, 1],
+    ]);
+    expect(library.sourceOf(photo)).toBeUndefined();
+    expect(
+      imageFilename({
+        project: 'manzana.glb',
+        view: 'DJI_0042',
+        kind: 'photo',
+        width: 4000,
+        height: 2250,
+        mime: 'image/jpeg',
+        date: new Date(2026, 11, 17, 9, 5, 0),
+      }),
+    ).toBe('manzana_DJI-0042_foto_4000x2250_20261217-090500.jpg');
   });
 
   it('un archivo que falta se notifica como ausente, sin romper la biblioteca', async () => {

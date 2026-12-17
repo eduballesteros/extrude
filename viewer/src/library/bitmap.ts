@@ -102,6 +102,25 @@ export async function referenceImage(
   return { blob: await resizeImage(blob, size.width, size.height), ...size };
 }
 
+/** Lado mayor de un fotograma de vídeo: de sobra para 1080p y ligero para enviar 6 a la vez. */
+export const VIDEO_FRAME_MAX_SIDE = 1920;
+
+/** Fotograma para un vídeo IA: JPEG de calidad alta con el lado mayor ≤ 1920 px. */
+export async function videoFrame(blob: Blob): Promise<Blob> {
+  const bitmap = await decode(blob);
+  try {
+    const { width, height } = fitSide(bitmap.width, bitmap.height, VIDEO_FRAME_MAX_SIDE);
+    const canvas = canvasOf(width, height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('El navegador no pudo preparar el fotograma.');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    return await toBlob(canvas, 'image/jpeg', 0.92);
+  } finally {
+    bitmap.close();
+  }
+}
+
 export async function blobToBase64(blob: Blob): Promise<string> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = '';

@@ -37,14 +37,17 @@ Solo librería estándar. Pensado para uso local (escucha en 127.0.0.1 por defec
   GET  /api/projects                   → proyectos convertidos que conserva el servidor
   GET  /api/images/providers           → proveedores de generación de imágenes (sin claves)
   POST /api/images/plan                → qué resolución se pediría (estándar, HD, 4K); sin coste
-  POST /api/images/suggest             → Claude propone una redacción del prompt (no genera)
+  POST /api/images/suggest             → Claude o Gemini proponen una redacción del prompt
   POST /api/images/generate            → 202: una llamada al proveedor en segundo plano
   GET  /api/images/jobs/<id>[/file]    → estado de la generación / archivo recibido
   POST /api/images/jobs/<id>/cancel    → deja de esperar y descarta el resultado
-  GET  /api/videos/providers           → proveedores de vídeo (Veo; sin claves), límites
-  POST /api/videos/generate            → 202: una llamada a Veo en segundo plano (1 o 2
-                                         fotogramas: animar un render o transición)
+  GET  /api/videos/providers           → proveedores de vídeo (Gemini Omni; sin claves), límites
+  POST /api/videos/generate            → 202: Gemini Omni en segundo plano: animar 1 fotograma,
+                                         transición entre 2 o vuelo de dron con 2 a 6
+                                         fotogramas clave (un tramo de pago por pareja,
+                                         unidos en un solo MP4)
   GET  /api/videos/jobs/<id>[/file]    → estado del vídeo / MP4 recibido
+  GET  /api/videos/jobs/<id>/segments/<n> → tramo n de un vuelo (también si el vuelo falló)
   POST /api/videos/jobs/<id>/cancel    → deja de esperar y descarta el resultado
 
 Seguridad: el archivo subido se guarda con nombre fijo (solo se usa su extensión), con límite
@@ -171,8 +174,8 @@ AI_PATH = re.compile(
 MAX_AI_BODY = 2 * 1024 * 1024
 MAX_IMAGE_BODY = 72 * 1024 * 1024  # hasta 4 capturas de 12 MB en Base64
 IMAGE_JOB_PATH = re.compile(r"^/api/images/jobs/([0-9a-f]{32})(/file|/cancel)?$")
-MAX_VIDEO_BODY = 34 * 1024 * 1024  # fotograma inicial y final de 12 MB en Base64
-VIDEO_JOB_PATH = re.compile(r"^/api/videos/jobs/([0-9a-f]{32})(/file|/cancel)?$")
+MAX_VIDEO_BODY = 165 * 1024 * 1024  # 6 fotogramas + 4 referencias de 12 MB en Base64
+VIDEO_JOB_PATH = re.compile(r"^/api/videos/jobs/([0-9a-f]{32})(/file|/cancel|/segments/[1-9])?$")
 JOB_META = "job.json"
 JOB_RESULT = "result.json"
 # Resultado anterior a la última reconversión (un nivel), para poder recuperarlo
@@ -1757,9 +1760,11 @@ def make_handler(
                     self._json(HTTPStatus.ACCEPTED, gallery.start(body, self._image_owner()))
                 elif path == "/api/images/suggest":
                     prompt = body.get("prompt")
+                    assistant = body.get("assistant") or "claude"
                     text = suggest_prompt(
                         prompt if isinstance(prompt, str) else "",
                         parse_references(body.get("images")),
+                        assistant=assistant if isinstance(assistant, str) else "",
                     )
                     self._json(HTTPStatus.OK, {"suggestion": text})
                 else:
@@ -1838,6 +1843,10 @@ def make_handler(
             try:
                 if tail == "/file":
                     data, mime = reels.file(job_id, self._image_owner())
+                    self._bytes(data, mime)
+                elif tail and tail.startswith("/segments/"):
+                    segment = int(tail.rsplit("/", 1)[1])
+                    data, mime = reels.file(job_id, self._image_owner(), segment)
                     self._bytes(data, mime)
                 elif tail is None:
                     self._json(HTTPStatus.OK, reels.get(job_id, self._image_owner()).as_dict())

@@ -285,6 +285,12 @@ button.layer-name:hover {
 .lib-kind.is-ai {
   color: var(--gold);
 }
+.lib-kind.is-photo {
+  color: var(--success);
+}
+.import-photos {
+  display: inline-flex;
+}
 .lib-badges {
   display: inline-flex;
   flex-wrap: wrap;
@@ -962,4 +968,37 @@ button.layer-name:hover {
 .welcome-project-date {
   color: var(--text-tertiary);
   font-size: 11px;
+}
+
+/* Vuelo de dron: lista ordenada de fotogramas clave */
+.drone-keyframes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+.drone-keyframe {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-raised);
+}
+.drone-keyframe img {
+  width: 72px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: 4px;
+  flex: none;
+}
+.drone-keyframe .generate-view-text {
+  flex: 1;
+  min-width: 0;
+}
+.drone-keyframe .row-actions {
+  flex: none;
 }

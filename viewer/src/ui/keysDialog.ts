@@ -15,7 +15,7 @@ const PROVIDERS = [
   {
     key: 'GEMINI_API_KEY',
     title: 'Google Gemini (recomendado)',
-    desc: 'Generación de renders arquitectónicos y vídeos con Google Veo.',
+    desc: 'Generación de renders arquitectónicos y vídeos con Google Gemini Omni.',
     placeholder: 'AIza…',
   },
   {

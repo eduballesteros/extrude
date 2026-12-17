@@ -36,8 +36,9 @@ IA. Todo desde el visor web, sin instalar programas de 3D.
   externo**, **estudios en 1 clic** (4 horas solares reales o 3 propuestas materiales), **edición
   selectiva por zona con máscara 3D**, **indicador de fidelidad geométrica (0–100 %)** y comparador
   con **Cortinilla / Transparencia / Aristas 3D**.
-- **Crear vídeos y láminas de presentación**: anima un render o vuela de Vista A → Vista B con
-  **Google Veo** (misma `GEMINI_API_KEY`), graba **recorridos 3D → Render gratuitos** en el
+- **Crear vídeos y láminas de presentación**: anima un render, importa fotos reales de dron o del
+  solar y genera un **vuelo de dron** entre ellas y tus renders, o vuela de Vista A → Vista B con
+  **Google Gemini Omni** (misma `GEMINI_API_KEY`), graba **recorridos 3D → Render gratuitos** en el
   navegador y exporta **láminas A3 (300 DPI)** listas para clientes.
 - **Editar el proyecto con IA** escribiendo lo que quieres: «sube E-001 dos plantas, ladrillo
   claro en todos salvo E-004, una vista al atardecer». Ves la propuesta antes de aplicarla y puedes
@@ -114,7 +115,7 @@ Ve a [Para desarrolladores y administración](#para-desarrolladores-y-administra
    *Nueva vista*). Cada vista guarda cámara, sol, capas y entorno.
 5. **Presenta.** Pulsa **Render IA** en la barra superior para generar renders fieles al modelo
    (o variantes solares/materiales en 1 clic), edita zonas concretas con **Editar zona**, verifica
-   el encaje con **Comparar → Aristas 3D**, crea **vídeos (Google Veo o recorrido 3D gratuito)** y
+   el encaje con **Comparar → Aristas 3D**, crea **vídeos (Google Gemini Omni o recorrido 3D gratuito)** y
    exporta **láminas A3** desde la **Biblioteca**. El menú **Exportar** lleva el modelo a Blender.
 
 Atajos útiles: **F** encuadrar · **N** nueva vista · **M** medir · **Espacio** reproducir el día ·
@@ -129,12 +130,12 @@ en la cuenta del proveedor, y siempre ves lo que se va a enviar antes de confirm
 | Función | Qué hace | Proveedor |
 |---|---|---|
 | Render IA / Edición selectiva | Crea renders fieles con mapa semántico automático, coherencia multivista, moodboard externo, variantes en 1 clic y edición por máscara 3D | Google Gemini (recomendado) u OpenAI (GPT Image) |
-| Vídeo con IA | Anima un render (4–8 s) o genera un vuelo fluido entre dos renders del proyecto (8 s) | Google Veo (misma `GEMINI_API_KEY`) |
-| Mejorar con Claude | Propone una redacción mejor del texto de la imagen mirando tus vistas y datos 3D reales | Anthropic (Claude) |
+| Vídeo con IA | Anima un render o una foto, genera una transición entre dos imágenes (4–10 s) o un **vuelo de dron** de 2 a 6 fotogramas clave (fotos reales importadas, renders o capturas), con trayectorias predefinidas, presupuesto previo y tramos unidos en un solo MP4 (hasta 50 s) | Google Gemini Omni (misma `GEMINI_API_KEY`; requiere facturación activa) |
+| Mejorar con Claude / Gemini | Propone una redacción mejor del texto de la imagen mirando tus vistas y datos 3D reales | Anthropic (Claude) o Google (Gemini, misma `GEMINI_API_KEY`) |
 | Editar proyecto con IA | Interpreta lo que escribes y propone cambios reales en el modelo | Claude u OpenAI |
 
 Claude no genera imágenes ni vídeo: redacta y edita. Con una sola clave de **Google Gemini
-(`GEMINI_API_KEY`)** activas tanto los renders de imágenes como los vídeos con Google Veo.
+(`GEMINI_API_KEY`)** activas los renders de imágenes, los vídeos con Google Gemini Omni y «Mejorar con Gemini».
 
 **Activarla en tu ordenador (sin tocar `.env`):** pulsa **Claves IA** en la barra superior de
 Extrude, pega tu clave y pulsa *Guardar claves* — se activa al instante sin reiniciar. (Si prefieres
@@ -589,3 +590,14 @@ docs/       Arquitectura, configuración y formatos de exportación
 ## Licencia
 
 Todavía no se ha definido una licencia de distribución para este repositorio.
+
+### Fidelidad y biblioteca de vídeos
+
+En Biblioteca → Vídeo puedes elegir **Borrador 360p**, **Sin sonido** o **Solo ambiente**,
+y activar hasta cuatro referencias de arquitectura experimentales (desactivadas por defecto;
+Google no confirma su combinación con fotogramas inicial/final). El presupuesto refleja la
+resolución elegida. Los vídeos IA, vuelos y recorridos 3D se guardan en la sección **Vídeos**
+de la biblioteca local, con reproducción, descarga y borrado. **Usar vistas del recorrido**
+prepara un vuelo con el último render IA real de cada vista seleccionada o su última captura.
+El recorrido 3D captura cada fotograma explícitamente y exporta MP4 si el navegador lo admite,
+con WebM como alternativa. Más detalles en [Vistas e imágenes](docs/VISTAS_E_IMAGENES.md).

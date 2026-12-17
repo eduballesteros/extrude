@@ -48,7 +48,7 @@ a la geometría real (mapa semántico de capas, cámara y sol reales, indicador 
   y vistas, inspector derecho, visor 3D, cubo de vistas), diálogos (Render IA, biblioteca de
   imágenes, vídeo, claves IA, revisión del proyecto, edición con IA) y guía (`guia.html`).
 - Tema claro y oscuro.
-- La IA (Gemini/OpenAI/Veo) requiere claves del usuario.
+- La IA (Gemini/OpenAI/Gemini Omni) requiere claves del usuario.
 
 ## Brand Commitments
 

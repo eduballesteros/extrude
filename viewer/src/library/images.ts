@@ -1,5 +1,6 @@
 /**
- * Biblioteca única de imágenes del proyecto: capturas del visor y resultados generados por IA.
+ * Biblioteca única de imágenes del proyecto: capturas del visor, resultados generados por IA y
+ * fotos reales importadas (de dron, del solar…), que sirven de fotogramas para los vídeos.
  *
  * `ImageLibrary` es la única fuente de verdad: el panel de vistas y la biblioteca del menú
  * principal pintan desde ella y se enteran de los cambios con `on()`. Los archivos (Blob) y sus
@@ -16,9 +17,17 @@
  * - Las imágenes viven en este navegador: cerrar el proyecto no las borra; «Vaciar biblioteca»
  *   sí. No se envían al servidor salvo como referencia de una generación que el usuario lanza.
  */
+import { VideoLibrary, memoryVideoStorage } from './videos';
 import { IMAGES, IMAGES_BY_PROJECT, transact } from '../views/storage';
 
-export type ImageKind = 'capture' | 'ai';
+export type ImageKind = 'capture' | 'ai' | 'photo';
+
+/** Las fotos importadas no salen de ninguna vista: se agrupan aparte con este identificador. */
+export const PHOTO_VIEW_ID = 'fotos-reales';
+export const PHOTO_VIEW_NAME = 'Fotos reales';
+/** Formatos y tamaño máximo de una foto importada. */
+export const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+export const MAX_PHOTO_BYTES = 40 * 1024 * 1024;
 export type CapturePreset = 'HD' | '4K';
 
 export const PRESET_BOX: Record<CapturePreset, { width: number; height: number }> = {
@@ -29,6 +38,7 @@ export const PRESET_BOX: Record<CapturePreset, { width: number; height: number }
 export const KIND_LABEL: Record<ImageKind, string> = {
   capture: 'Captura del visor',
   ai: 'Generada por IA',
+  photo: 'Foto real',
 };
 
 /** Tipo que se muestra: una imagen del proveedor simulado nunca se presenta como IA. */
@@ -73,6 +83,8 @@ export interface LibraryImage {
   fidelity?: { score: number; level: 'high' | 'medium' | 'low' };
   /** Ampliación por interpolación de otra imagen (no es resolución nativa). */
   upscaledFrom?: string;
+  /** Foto importada: nombre del archivo original. */
+  originalName?: string;
 }
 
 interface StoredImage extends LibraryImage {
@@ -178,7 +190,7 @@ const EXTENSION: Record<string, string> = {
 };
 
 /**
- * proyecto_vista_tipo_ANCHOxALTO_fecha.ext — el tipo dice qué es: `captura`, `ia`,
+ * proyecto_vista_tipo_ANCHOxALTO_fecha.ext — el tipo dice qué es: `captura`, `ia`, `foto`,
  * `prueba` (proveedor simulado) y, si es una ampliación, con el sufijo `-ampliada`. La
  * fecha evita nombres repetidos.
  */
@@ -196,7 +208,9 @@ export function imageFilename(options: {
   const type =
     options.kind === 'capture'
       ? 'captura'
-      : `${options.simulated ? 'prueba' : 'ia'}${options.upscaled ? '-ampliada' : ''}`;
+      : options.kind === 'photo'
+        ? 'foto'
+        : `${options.simulated ? 'prueba' : 'ia'}${options.upscaled ? '-ampliada' : ''}`;
   const ext = EXTENSION[options.mime] ?? 'png';
   return `${slug(options.project)}_${slug(options.view)}_${type}_${options.width}x${options.height}_${stamp(options.date)}.${ext}`;
 }
@@ -221,6 +235,7 @@ export interface ViewGroup {
 }
 
 export class ImageLibrary {
+  readonly videos: VideoLibrary;
   images: LibraryImage[] = [];
   project: string | null = null;
   /** El almacenamiento persistente falló: las imágenes solo duran lo que la página. */
@@ -235,6 +250,10 @@ export class ImageLibrary {
     private readonly onProblem: (message: string) => void = () => {},
   ) {
     this.storage = storage;
+    this.videos = new VideoLibrary(
+      storage === indexedDbStorage ? undefined : memoryVideoStorage(),
+      onProblem,
+    );
   }
 
   on(listener: Listener): () => void {
@@ -249,11 +268,15 @@ export class ImageLibrary {
   /** Abre la biblioteca de un proyecto (o ninguna). Las cargas anteriores pendientes se anulan. */
   async open(project: string | null): Promise<void> {
     if (project === this.project) return;
+    const videos = this.videos.open(project);
     const token = ++this.token;
     this.project = project;
     this.images = [];
     this.changed();
-    if (!project) return;
+    if (!project) {
+      await videos;
+      return;
+    }
     let images: LibraryImage[];
     try {
       images = await this.storage.list(project);
@@ -263,6 +286,8 @@ export class ImageLibrary {
       this.useFallback();
       images = await this.storage.list(project);
     }
+    if (token !== this.token) return;
+    await videos;
     if (token !== this.token) return;
     const added = this.images; // creadas mientras llegaba la lista guardada
     this.images = [...images, ...added].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -319,6 +344,7 @@ export class ImageLibrary {
 
   /** Vacía la biblioteca del proyecto abierto (capturas y resultados de IA). */
   async removeAll(): Promise<number> {
+    await this.videos.removeAll();
     const ids = this.images.map((image) => image.id);
     for (const id of ids) await this.storage.remove(id);
     this.images = [];
@@ -349,8 +375,8 @@ export class ImageLibrary {
   }
 
   /**
-   * Imágenes agrupadas por vista de origen, en el orden de las vistas del proyecto; al final,
-   * las de vistas que ya no existen.
+   * Imágenes agrupadas por vista de origen, en el orden de las vistas del proyecto; después, las
+   * fotos reales importadas y, al final, las de vistas que ya no existen.
    */
   groups(views: readonly { id: string; name: string }[]): ViewGroup[] {
     const groups: ViewGroup[] = views.map((view) => ({
@@ -360,9 +386,18 @@ export class ImageLibrary {
       images: this.forView(view.id),
     }));
     const known = new Set(views.map((view) => view.id));
+    const photos = this.images.filter((image) => image.kind === 'photo');
+    if (photos.length > 0) {
+      groups.push({
+        viewId: PHOTO_VIEW_ID,
+        viewName: PHOTO_VIEW_NAME,
+        orphan: false,
+        images: photos,
+      });
+    }
     const orphans = new Map<string, ViewGroup>();
     for (const image of this.images) {
-      if (known.has(image.viewId)) continue;
+      if (known.has(image.viewId) || image.kind === 'photo') continue;
       let group = orphans.get(image.viewId);
       if (!group) {
         group = { viewId: image.viewId, viewName: image.viewName, orphan: true, images: [] };

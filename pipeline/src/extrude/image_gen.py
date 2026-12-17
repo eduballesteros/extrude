@@ -11,7 +11,7 @@
 - Ningún proveedor garantiza conservar la geometría: se avisa en `fidelityNote`.
 - `SimulatedImageProvider` no usa IA ni la referencia: genera un PNG de prueba para recorrer
   el flujo completo sin red ni coste, y así se identifica en el visor.
-- `suggest_prompt` usa Claude (visión) para proponer una redacción del prompt; no genera
+- `suggest_prompt` usa Claude o Gemini (visión) para proponer una redacción del prompt; no genera
   imágenes y su resultado solo se usa si el usuario lo acepta.
 """
 
@@ -52,6 +52,9 @@ FIDELITY_NOTE = (
     "encuadre y los volúmenes, pero no lo garantiza. Compárala siempre con la captura original."
 )
 PROMPT_MODEL_DEFAULT = "claude-fable-5-2"
+# gemini-3.5-flash está retirado (Google lo redirige a gemini-3.6-flash)
+GEMINI_PROMPT_MODEL_DEFAULT = "gemini-3.8-flash"
+PROMPT_ASSISTANTS = ("claude", "gemini")
 # Modelos de Claude que admiten `fallbacks` del servidor ante un rechazo de seguridad
 FALLBACK_MODELS = (
     "claude-fable-5-2",
@@ -470,7 +473,10 @@ RETRY = "No se reintenta solo: vuelve a pulsar Generar si quieres repetirlo."
 
 # --- Google Gemini (generateContent con imagen de referencia) ----------------------------------
 
-GEMINI_IMAGE_MODELS = ("gemini-3.1-flash-image-preview", "gemini-3-pro-image-preview")
+# Nano Banana 3 (dic. 2026) por defecto: sin fecha de retirada y más barato que Nano Banana 2.
+# Nano Banana Pro como alternativa de máxima calidad. Las versiones `-preview` que se usaban
+# antes se retiraron el 25-06-2026 (siguen admitiéndose en EXTRUDE_GEMINI_IMAGE_MODEL).
+GEMINI_IMAGE_MODELS = ("gemini-nano-banana-3", "gemini-3-pro-image")
 GEMINI_ASPECTS = ("1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "5:4", "4:5", "21:9")
 GEMINI_TIERS = {"1K": 1024, "2K": 2048, "4K": 4096}
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -758,8 +764,44 @@ atmósfera y entorno, y una escala humana realista si encaja con la escena.
 - Ocupar un solo párrafo de 100 a 180 palabras."""
 
 
-def suggest_prompt(prompt: str, references: list[Reference], *, base_url: str | None = None) -> str:
-    """Propuesta de prompt de Claude a partir de las capturas (una llamada, sin reintentos)."""
+def prompt_assistants() -> list[dict[str, Any]]:
+    """Asistentes que proponen el prompt (sin claves): Claude y Gemini."""
+    claude = None if _env("ANTHROPIC_API_KEY") else "Falta ANTHROPIC_API_KEY en el servidor."
+    gemini = None if _env("GEMINI_API_KEY") else "Falta GEMINI_API_KEY en el servidor."
+    return [
+        {
+            "id": "claude",
+            "name": "Claude",
+            "vendor": "Anthropic",
+            "model": _env("EXTRUDE_PROMPT_MODEL") or PROMPT_MODEL_DEFAULT,
+            "available": claude is None,
+            "reason": claude,
+        },
+        {
+            "id": "gemini",
+            "name": "Gemini",
+            "vendor": "Google",
+            "model": _env("EXTRUDE_GEMINI_PROMPT_MODEL") or GEMINI_PROMPT_MODEL_DEFAULT,
+            "available": gemini is None,
+            "reason": gemini,
+        },
+    ]
+
+
+def suggest_prompt(
+    prompt: str,
+    references: list[Reference],
+    *,
+    assistant: str = "claude",
+    base_url: str | None = None,
+) -> str:
+    """Propuesta de prompt a partir de las capturas (una llamada, sin reintentos)."""
+    if assistant == "gemini":
+        return suggest_prompt_gemini(prompt, references, url=base_url)
+    if assistant != "claude":
+        raise ImageError(
+            400, "invalid", "Asistente de prompt desconocido.", "Elige Claude o Gemini."
+        )
     key = _env("ANTHROPIC_API_KEY")
     if not key:
         raise ImageError(
@@ -842,6 +884,96 @@ def suggest_prompt(prompt: str, references: list[Reference], *, base_url: str | 
     if response.stop_reason == "max_tokens":
         raise ImageError(502, "truncated", f"{name} no terminó la sugerencia.", RETRY)
     text = "".join(b.text for b in response.content if b.type == "text").strip()
+    if not text:
+        raise ImageError(502, "invalid", f"{name} no devolvió ninguna sugerencia.", RETRY)
+    return text[:MAX_PROMPT_CHARS]
+
+
+def suggest_prompt_gemini(
+    prompt: str, references: list[Reference], *, url: str | None = None
+) -> str:
+    """Misma propuesta que `suggest_prompt`, pero con un modelo de texto de Gemini (REST)."""
+    name = "Gemini"
+    key = _env("GEMINI_API_KEY")
+    if not key:
+        raise ImageError(
+            503,
+            "unavailable",
+            "La ayuda de Gemini no está disponible.",
+            "Falta GEMINI_API_KEY en el servidor.",
+        )
+    model = _env("EXTRUDE_GEMINI_PROMPT_MODEL") or GEMINI_PROMPT_MODEL_DEFAULT
+    parts: list[dict[str, Any]] = [
+        {
+            "inlineData": {
+                "mimeType": r.mime,
+                "data": base64.b64encode(r.data).decode("ascii"),
+            }
+        }
+        for r in references
+    ]
+    draft = prompt.strip() or "(vacío)"
+    parts.append({"text": f"Borrador del usuario:\n{draft}"})
+    body = json.dumps(
+        {
+            "systemInstruction": {"parts": [{"text": SUGGEST_SYSTEM}]},
+            "contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {"maxOutputTokens": 8000, "responseMimeType": "text/plain"},
+        }
+    ).encode("utf-8")
+    target = (url or _env("EXTRUDE_GEMINI_URL") or GEMINI_URL).format(model=model)
+    request = urllib.request.Request(  # noqa: S310 (URL https fija o de configuración)
+        target,
+        data=body,
+        headers={"Content-Type": "application/json", "x-goog-api-key": key},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:  # noqa: S310
+            payload = json.loads(response.read(4 * 1024 * 1024))
+    except urllib.error.HTTPError as exc:
+        status = exc.code
+        if status in (401, 403):
+            raise ImageError(
+                502, "auth", f"{name} rechazó la clave o sus permisos.", "Revisa GEMINI_API_KEY."
+            ) from exc
+        if status == 404:
+            raise ImageError(
+                502,
+                "model",
+                f"{name} no reconoce el modelo «{model}».",
+                "Revisa EXTRUDE_GEMINI_PROMPT_MODEL.",
+            ) from exc
+        if status == 429:
+            raise ImageError(429, "quota", f"{name} indica límite o cuota agotada.", RETRY) from exc
+        raise ImageError(
+            502, "provider", f"{name} devolvió un error HTTP {status}.", RETRY
+        ) from exc
+    except TimeoutError as exc:
+        raise ImageError(504, "timeout", f"{name} no respondió a tiempo.", RETRY) from exc
+    except (urllib.error.URLError, OSError) as exc:
+        raise ImageError(502, "network", f"No se pudo conectar con {name}.", RETRY) from exc
+    except ValueError as exc:
+        raise ImageError(502, "invalid", f"{name} devolvió una respuesta ilegible.", RETRY) from exc
+    refused = ImageError(
+        422, "refused", f"{name} no ha querido analizar estas vistas.", "Escribe el prompt a mano."
+    )
+    if not isinstance(payload, dict):
+        raise ImageError(502, "invalid", f"{name} devolvió una respuesta ilegible.", RETRY)
+    if (payload.get("promptFeedback") or {}).get("blockReason"):
+        raise refused
+    candidates = payload.get("candidates") or []
+    candidate = candidates[0] if candidates and isinstance(candidates[0], dict) else {}
+    reason = candidate.get("finishReason")
+    if reason in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"):
+        raise refused
+    if reason == "MAX_TOKENS":
+        raise ImageError(502, "truncated", f"{name} no terminó la sugerencia.", RETRY)
+    text = "".join(
+        part["text"]
+        for part in (candidate.get("content") or {}).get("parts") or []
+        if isinstance(part, dict) and isinstance(part.get("text"), str) and not part.get("thought")
+    ).strip()
     if not text:
         raise ImageError(502, "invalid", f"{name} no devolvió ninguna sugerencia.", RETRY)
     return text[:MAX_PROMPT_CHARS]
@@ -972,7 +1104,8 @@ class ImageService:
                     "reason": reason,
                 }
             )
-        assist = None if _env("ANTHROPIC_API_KEY") else "Falta ANTHROPIC_API_KEY en el servidor."
+        assistants = prompt_assistants()
+        claude = assistants[0]
         return {
             "providers": entries,
             "limits": {
@@ -983,9 +1116,11 @@ class ImageService:
             "targets": list(TARGETS),
             "fidelityNote": FIDELITY_NOTE,
             "promptAssist": {
-                "available": assist is None,
-                "reason": assist,
-                "model": _env("EXTRUDE_PROMPT_MODEL") or PROMPT_MODEL_DEFAULT,
+                # Campos de Claude en la raíz por compatibilidad con visores anteriores
+                "available": claude["available"],
+                "reason": claude["reason"],
+                "model": claude["model"],
+                "assistants": assistants,
             },
         }
 

@@ -1,6 +1,6 @@
-"""Generación de vídeo con Veo: contrato HTTP con el proveedor simulado y el adaptador real de
-la Gemini API contra un servidor local que imita `predictLongRunning`, la operación y la
-descarga. Sin red ni llamadas facturables."""
+"""Generación de vídeo con Gemini Omni: contrato HTTP con el proveedor simulado y el adaptador
+real de la Gemini API contra un servidor local que imita la Interactions API y la descarga de
+archivos. Sin red ni llamadas facturables."""
 
 from __future__ import annotations
 
@@ -20,11 +20,14 @@ from test_server_async import call
 
 from extrude.ai_providers import ProviderError
 from extrude.image_gen import ImageService, SimulatedImageProvider, encode_png
+from extrude.mp4_concat import Mp4ConcatError, concat_mp4, parse
 from extrude.server import create_server
 from extrude.video_gen import (
     FIDELITY_NOTE,
+    MAX_FLIGHT_BYTES,
+    TRAJECTORIES,
     Frame,
-    GeminiVeoProvider,
+    GeminiOmniProvider,
     SimulatedVideoProvider,
     VideoError,
     VideoPlan,
@@ -106,8 +109,10 @@ def test_providers_generate_and_download(server: str, tmp_path: Path) -> None:
     code, info = call(f"{server}/api/videos/providers")
     assert code == 200 and info["fidelityNote"] == FIDELITY_NOTE
     assert info["providers"][0]["simulated"] and info["providers"][0]["available"]
-    assert info["durations"] == [4, 6, 8] and info["defaultDuration"] == 6
-    assert info["limits"]["maxFrames"] == 2 and info["aspectRatios"] == ["16:9", "9:16"]
+    assert info["durations"] == [4, 6, 8, 10] and info["defaultDuration"] == 6
+    assert info["limits"]["maxFrames"] == 6 and info["aspectRatios"] == ["16:9", "9:16"]
+    assert [t["id"] for t in info["trajectories"]][:2] == ["free", "orbit"]
+    assert info["providers"][0]["pricing"]["usdPerSecond"] == 0.0
     assert KEY not in json.dumps(info)
 
     code, job = post(f"{server}/api/videos/generate", request())
@@ -119,6 +124,12 @@ def test_providers_generate_and_download(server: str, tmp_path: Path) -> None:
         "aspectRatio": "16:9",
         "note": None,
         "frames": 1,
+        "trajectory": "free",
+        "segments": 1,
+        "totalSeconds": 4,
+        "resolution": "720p",
+        "audio": "ambient",
+        "references": 0,
     }
     done = wait(server, job["status"])
     assert done["state"] == "done", done
@@ -135,7 +146,7 @@ def test_providers_generate_and_download(server: str, tmp_path: Path) -> None:
     assert "Atardecer" not in log and '"mode": "animate"' in log and "iVBOR" not in log
 
 
-def test_two_frames_make_an_eight_second_transition(server: str) -> None:
+def test_two_frames_make_a_transition_of_the_requested_length(server: str) -> None:
     tall = {"data": base64.b64encode(TALL).decode()}
     code, job = post(
         f"{server}/api/videos/generate",
@@ -144,7 +155,7 @@ def test_two_frames_make_an_eight_second_transition(server: str) -> None:
     assert code == 202
     requested = job["requested"]
     assert requested["mode"] == "transition" and requested["frames"] == 2
-    assert requested["durationSeconds"] == 8 and "8 s" in requested["note"]
+    assert requested["durationSeconds"] == 6 and requested["note"] is None
     assert requested["aspectRatio"] == "9:16"  # deducido del fotograma inicial (vertical)
     done = wait(server, job["status"])
     assert (done["result"]["width"], done["result"]["height"]) == (36, 64)
@@ -185,6 +196,10 @@ def test_cancel_discards_the_result(server: str) -> None:
         ({"provider": "otro"}, 400, "unknown_provider"),
         ({"model": "../veo:x"}, 400, "model"),
         ({"requestId": "x"}, 400, "invalid"),
+        ({"trajectory": "loop"}, 400, "invalid"),
+        ({"frames": [START]}, 400, "no_frames"),
+        ({"frames": [START] * 7}, 400, "no_frames"),
+        ({"frames": [START, {"data": "x!"}]}, 400, "invalid"),
     ],
 )
 def test_invalid_requests_never_reach_a_provider(
@@ -216,13 +231,12 @@ def test_simulated_images_enable_simulated_videos(tmp_path: Path) -> None:
         srv.server_close()
 
 
-# --- Veo (Gemini API) contra un servidor local ---------------------------------------------------
+# --- Gemini Omni (Interactions API) contra un servidor local -----------------------------------
 
 
 @dataclass
 class Stub:
     mode: str = "ok"
-    pending_polls: int = 1
     requests: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -251,21 +265,54 @@ class BaseHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+def interaction(video: dict[str, Any] | None, status: str = "completed") -> dict[str, Any]:
+    content = [video] if video else []
+    return {
+        "id": "v1_abc",
+        "object": "interaction",
+        "status": status,
+        "model": "gemini-omni-1.2-flash",
+        "steps": [{"type": "model_output", "content": content}],
+    }
+
+
 @pytest.fixture
-def veo_api() -> Iterator[tuple[str, Stub]]:
+def omni_api() -> Iterator[tuple[str, Stub]]:
     stub = Stub()
-    holder: dict[str, str] = {}
 
     class Handler(BaseHandler):
         def do_POST(self) -> None:
             raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
             self.record(raw)
+            inline = {
+                "type": "video",
+                "mime_type": "video/mp4",
+                "data": base64.b64encode(VIDEO).decode(),
+            }
             if stub.mode == "500":
-                self.reply(500, {"error": {"message": "boom", "status": "INTERNAL"}})
+                self.reply(500, {"error": {"message": "boom", "code": "internal"}})
             elif stub.mode == "400":
-                self.reply(400, {"error": {"message": "boom", "status": "INVALID_ARGUMENT"}})
+                self.reply(400, {"error": {"message": "boom", "code": "invalid_request"}})
+            elif stub.mode == "filtered":
+                self.reply(200, interaction(None))
+            elif stub.mode == "failed":
+                self.reply(200, {**interaction(None, "failed"), "error": {"message": "boom"}})
+            elif stub.mode == "uri":
+                self.reply(
+                    200,
+                    interaction({"type": "video", "mime_type": "video/mp4", "uri": "files/abc"}),
+                )
+            elif stub.mode == "foreign":
+                video = {
+                    "type": "video",
+                    "mime_type": "video/mp4",
+                    "uri": "https://attacker.example/v.mp4",
+                }
+                self.reply(200, interaction(video))
+            elif stub.mode == "corrupt":
+                self.reply(200, interaction({**inline, "data": "no-es-base64!"}))
             else:
-                self.reply(200, {"name": "models/veo-3.1-fast-generate-preview/operations/op1"})
+                self.reply(200, interaction(inline))
 
         def do_GET(self) -> None:
             self.record(b"")
@@ -276,89 +323,93 @@ def veo_api() -> Iterator[tuple[str, Stub]]:
                 self.end_headers()
                 self.wfile.write(VIDEO)
                 return
-            polls = sum("/operations/" in r["path"] for r in stub.requests)
-            if polls <= stub.pending_polls:
-                self.reply(200, {"name": "op1", "done": False})
-                return
-            uri = f"{holder['base']}/v1beta/files/abc:download?alt=media"
-            if stub.mode == "foreign":
-                uri = "https://attacker.example/v.mp4"
-            if stub.mode == "filtered":
-                response: dict[str, Any] = {
-                    "generateVideoResponse": {"raiMediaFilteredCount": 1, "generatedSamples": []}
-                }
-                self.reply(200, {"name": "op1", "done": True, "response": response})
-            elif stub.mode == "op_error":
-                self.reply(200, {"name": "op1", "done": True, "error": {"message": "boom"}})
-            else:
-                samples = [{"video": {"uri": uri}}]
-                response = {"generateVideoResponse": {"generatedSamples": samples}}
-                self.reply(200, {"name": "op1", "done": True, "response": response})
+            self.reply(404, {"error": {"message": "no"}})
 
     Handler.stub = stub
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    holder["base"] = f"http://127.0.0.1:{srv.server_address[1]}"
-    yield holder["base"], stub
+    yield f"http://127.0.0.1:{srv.server_address[1]}", stub
     srv.shutdown()
     srv.server_close()
 
 
-def veo(base: str, monkeypatch: pytest.MonkeyPatch) -> GeminiVeoProvider:
+def omni(base: str, monkeypatch: pytest.MonkeyPatch) -> GeminiOmniProvider:
     monkeypatch.setenv("GEMINI_API_KEY", KEY)
-    return GeminiVeoProvider(base_url=f"{base}/v1beta", poll_s=0.01)
+    return GeminiOmniProvider(base_url=f"{base}/v1beta")
 
 
-MODEL = "veo-3.1-fast-generate-preview"
+MODEL = "gemini-omni-1.2-flash"
 
 
 def never() -> bool:
     return False
 
 
-def test_veo_animates_one_frame(veo_api: tuple[str, Stub], monkeypatch: pytest.MonkeyPatch) -> None:
-    base, stub = veo_api
-    provider = veo(base, monkeypatch)
+def test_omni_animates_one_frame(
+    omni_api: tuple[str, Stub], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, stub = omni_api
+    provider = omni(base, monkeypatch)
     assert provider.available() is None and provider.models()[0] == MODEL
     plan = VideoPlan("animate", 6, "16:9")
     out = provider.generate(MODEL, "Luz de mañana", [frame()], plan, never)
     assert out.data == VIDEO and out.model == MODEL
 
+    assert len(stub.requests) == 1  # síncrono: una sola llamada, sin consultas
     sent = stub.requests[0]
-    assert sent["method"] == "POST" and sent["path"] == f"/v1beta/models/{MODEL}:predictLongRunning"
+    assert sent["method"] == "POST" and sent["path"] == "/v1beta/interactions"
     assert sent["headers"]["x-goog-api-key"] == KEY and KEY not in sent["path"]
-    body = json.loads(sent["body"])
-    instance = body["instances"][0]
-    assert instance["image"] == {
-        "bytesBase64Encoded": base64.b64encode(WIDE).decode(),
-        "mimeType": "image/png",
-    }
-    assert "lastFrame" not in instance
-    assert "FIDELIDAD ARQUITECTÓNICA" in instance["prompt"]
-    assert "Anima el render" in instance["prompt"] and "Luz de mañana" in instance["prompt"]
-    params = body["parameters"]
-    assert params["durationSeconds"] == 6 and params["aspectRatio"] == "16:9"
-    assert "volúmenes inventados" in params["negativePrompt"]
     assert KEY.encode() not in sent["body"]
-    # POST, una consulta pendiente, la terminada y la descarga (todas con la clave)
-    paths = [r["path"] for r in stub.requests]
-    assert paths[1:3] == ["/v1beta/models/veo-3.1-fast-generate-preview/operations/op1"] * 2
-    assert paths[3] == "/v1beta/files/abc:download?alt=media"
-    assert all(r["headers"]["x-goog-api-key"] == KEY for r in stub.requests)
+    body = json.loads(sent["body"])
+    assert body["model"] == MODEL and body["store"] is False
+    image, text = body["input"]
+    assert image == {
+        "type": "image",
+        "data": base64.b64encode(WIDE).decode(),
+        "mime_type": "image/png",
+    }
+    assert text["type"] == "text" and "STRICT ARCHITECTURAL FIDELITY" in text["text"]
+    assert "Bring the first frame to life" in text["text"] and "Luz de mañana" in text["text"]
+    assert "Avoid:" in text["text"] and "invented volumes" in text["text"]
+    assert "No dialogue" in text["text"] and "single continuous shot" in text["text"]
+    assert "Camera:" not in text["text"]  # trayectoria libre
+    assert body["response_format"] == {
+        "type": "video",
+        "duration": "6s",
+        "aspect_ratio": "16:9",
+        "resolution": "720p",
+    }
 
 
-def test_veo_transition_sends_start_and_end_frames(
-    veo_api: tuple[str, Stub], monkeypatch: pytest.MonkeyPatch
+def test_omni_transition_sends_start_and_end_frames(
+    omni_api: tuple[str, Stub], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    base, stub = veo_api
-    provider = veo(base, monkeypatch)
+    base, stub = omni_api
+    provider = omni(base, monkeypatch)
+    monkeypatch.setenv("EXTRUDE_GEMINI_VIDEO_RESOLUTION", "1080p")
     end = WIDE + b"\x00"
-    plan = VideoPlan("transition", 8, "16:9")
-    provider.generate(MODEL, "", [frame(), frame("end", end)], plan, never)
-    instance = json.loads(stub.requests[0]["body"])["instances"][0]
-    assert instance["lastFrame"]["bytesBase64Encoded"] == base64.b64encode(end).decode()
-    assert "fotograma final" in instance["prompt"] and "usuario" not in instance["prompt"]
-    assert json.loads(stub.requests[0]["body"])["parameters"]["durationSeconds"] == 8
+    provider.generate(
+        MODEL, "", [frame(), frame("end", end)], VideoPlan("transition", 10, "16:9"), never
+    )
+    body = json.loads(stub.requests[0]["body"])
+    first, last, text = body["input"]
+    assert first["data"] == base64.b64encode(WIDE).decode()
+    assert last["data"] == base64.b64encode(end).decode()
+    assert "to the last frame" in text["text"] and "User directions" not in text["text"]
+    assert body["response_format"]["duration"] == "10s"
+    assert body["response_format"]["resolution"] == "1080p"
+
+
+def test_omni_downloads_files_from_the_same_server(
+    omni_api: tuple[str, Stub], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, stub = omni_api
+    stub.mode = "uri"
+    provider = omni(base, monkeypatch)
+    out = provider.generate(MODEL, "x", [frame()], VideoPlan("animate", 4, "16:9"), never)
+    assert out.data == VIDEO
+    assert stub.requests[1]["path"] == "/v1beta/files/abc:download?alt=media"
+    assert stub.requests[1]["headers"]["x-goog-api-key"] == KEY
 
 
 @pytest.mark.parametrize(
@@ -366,21 +417,22 @@ def test_veo_transition_sends_start_and_end_frames(
     [
         ("500", "provider", 1),  # la llamada de pago no se reintenta
         ("400", "rejected", 1),
-        ("filtered", "refused", 3),
-        ("op_error", "rejected", 3),
-        ("foreign", "invalid", 3),  # no se descarga (ni se envía la clave) a otro servidor
+        ("filtered", "refused", 1),
+        ("failed", "rejected", 1),
+        ("corrupt", "invalid", 1),
+        ("foreign", "invalid", 1),  # no se descarga (ni se envía la clave) a otro servidor
     ],
 )
-def test_veo_errors_are_explained_without_retries(
-    veo_api: tuple[str, Stub],
+def test_omni_errors_are_explained_without_retries(
+    omni_api: tuple[str, Stub],
     monkeypatch: pytest.MonkeyPatch,
     mode: str,
     kind: str,
     calls: int,
 ) -> None:
-    base, stub = veo_api
+    base, stub = omni_api
     stub.mode = mode
-    provider = veo(base, monkeypatch)
+    provider = omni(base, monkeypatch)
     with pytest.raises(ProviderError) as caught:
         provider.generate(MODEL, "x", [frame()], VideoPlan("animate", 4, "16:9"), never)
     assert caught.value.kind == kind
@@ -388,31 +440,22 @@ def test_veo_errors_are_explained_without_retries(
     assert "boom" not in caught.value.problem  # no se reenvía el mensaje del proveedor
 
 
-def test_veo_cancel_stops_polling(
-    veo_api: tuple[str, Stub], monkeypatch: pytest.MonkeyPatch
+def test_omni_cancel_discards_the_answer(
+    omni_api: tuple[str, Stub], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    base, stub = veo_api
-    stub.pending_polls = 10_000
-    provider = veo(base, monkeypatch)
-    polls = 0
-
-    def after_two_polls() -> bool:
-        nonlocal polls
-        polls = sum("/operations/" in r["path"] for r in stub.requests)
-        return polls >= 2
-
+    base, stub = omni_api
+    provider = omni(base, monkeypatch)
     with pytest.raises(ProviderError) as caught:
-        provider.generate(MODEL, "x", [frame()], VideoPlan("animate", 4, "16:9"), after_two_polls)
-    assert caught.value.kind == "cancelled" and polls == 2
-    assert not any("/files/" in r["path"] for r in stub.requests)
+        provider.generate(MODEL, "x", [frame()], VideoPlan("animate", 4, "16:9"), lambda: True)
+    assert caught.value.kind == "cancelled" and len(stub.requests) == 1
 
 
-def test_service_with_veo_reads_real_size_and_keeps_jobs_private(
-    veo_api: tuple[str, Stub], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_service_with_omni_reads_real_size_and_keeps_jobs_private(
+    omni_api: tuple[str, Stub], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    base, _ = veo_api
-    service = VideoService(tmp_path, {"gemini-veo": veo(base, monkeypatch)})
-    job = service.start(request(provider="gemini-veo", model="", durationSeconds=None), "ana")
+    base, _ = omni_api
+    service = VideoService(tmp_path, {"gemini-omni": omni(base, monkeypatch)})
+    job = service.start(request(provider="gemini-omni", model="", durationSeconds=None), "ana")
     assert job["model"] == MODEL and job["requested"]["durationSeconds"] == 6
     deadline = time.monotonic() + 10
     while service.get(job["id"], "ana").state in ("pending", "running"):
@@ -426,5 +469,229 @@ def test_service_with_veo_reads_real_size_and_keeps_jobs_private(
         service.get(job["id"], "otra-persona")  # los trabajos son de quien los pidió
     monkeypatch.delenv("GEMINI_API_KEY")
     with pytest.raises(VideoError) as missing:
-        service.start(request(provider="gemini-veo", requestId="vid-nokey-0001"), "ana")
+        service.start(request(provider="gemini-omni", requestId="vid-nokey-0001"), "ana")
     assert missing.value.kind == "unavailable"
+
+
+# --- Vuelo de dron: unión de MP4 y tramos -----------------------------------------------------
+
+
+def samples(data: bytes) -> list[bytes]:
+    """Muestras de la primera pista, leídas con sus tablas (para comprobar la unión)."""
+    track = parse(data).tracks[0]
+    out: list[bytes] = []
+    sample = 0
+    for offset, per_chunk, _ in track.chunks:
+        for size in track.sizes[sample : sample + per_chunk]:
+            out.append(data[offset : offset + size])
+            offset += size
+        sample += per_chunk
+    return out
+
+
+def test_concat_copies_every_sample_and_adds_the_durations() -> None:
+    first = encode_test_mp4(64, 36, 2, 4, bytes(32))
+    second = encode_test_mp4(64, 36, 3, 4, bytes([7]) * 32)
+    joined = concat_mp4([first, second])
+    assert mp4_info(joined) == (64, 36, 5.0)
+    assert samples(joined) == samples(first) + samples(second)
+    movie = parse(joined)
+    assert len(movie.tracks[0].entries) == 1  # mismo códec: una sola descripción
+    assert movie.tracks[0].sync is None or len(movie.tracks[0].sync) == 20
+    assert concat_mp4([first]) == first
+    # Tres tramos y otra resolución: dos descripciones de muestra en la misma pista
+    other = encode_test_mp4(48, 32, 1, 4, bytes(32))
+    mixed = concat_mp4([first, other, second])
+    assert mp4_info(mixed)[2] == 6.0
+    assert len(parse(mixed).tracks[0].entries) == 2
+    assert samples(mixed) == samples(first) + samples(other) + samples(second)
+
+
+def test_concat_refuses_what_it_cannot_join() -> None:
+    with pytest.raises(Mp4ConcatError):
+        concat_mp4([VIDEO, b"no es un mp4"])
+    with pytest.raises(Mp4ConcatError):
+        concat_mp4([])
+
+
+def flight(**changes: Any) -> dict[str, Any]:
+    return request(
+        **{"frames": [START, START, START], "durationSeconds": 4, "trajectory": "orbit", **changes}
+    )
+
+
+def test_drone_flight_generates_one_segment_per_pair_and_joins_them(
+    server: str, tmp_path: Path
+) -> None:
+    code, job = post(f"{server}/api/videos/generate", flight(requestId="vid-flight-001"))
+    assert code == 202, job
+    requested = job["requested"]
+    assert requested["mode"] == "flight" and requested["segments"] == 2
+    assert requested["totalSeconds"] == 8 and requested["trajectory"] == "orbit"
+    done = wait(server, job["status"])
+    assert done["state"] == "done", done
+    result = done["result"]
+    assert result["joined"] is True and result["durationSeconds"] == 8.0
+    assert len(result["segmentFiles"]) == 2 and done["progress"]["completed"] == 2
+    with urllib.request.urlopen(server + result["file"]) as resp:  # noqa: S310
+        assert mp4_info(resp.read()) == (64, 36, 8.0)
+    with urllib.request.urlopen(server + result["segmentFiles"][1]) as resp:  # noqa: S310
+        assert mp4_info(resp.read()) == (64, 36, 4.0)
+    assert call(f"{server}/api/videos/jobs/{job['id']}/segments/3")[0] == 404
+    log = (tmp_path / "videos" / "log.jsonl").read_text(encoding="utf-8")
+    assert '"mode": "flight"' in log and '"segmentsDone": 2' in log
+
+
+class FailsOnSecond(SimulatedVideoProvider):
+    """Simulado que falla en el segundo tramo y anota los planes recibidos."""
+
+    def __init__(self) -> None:
+        self.plans: list[VideoPlan] = []
+        self.prompts: list[str] = []
+
+    def generate(
+        self, model: str, prompt: str, frames: list[Frame], plan: VideoPlan, cancelled: Any
+    ) -> Any:
+        self.plans.append(plan)
+        if len(self.plans) == 2:
+            raise ProviderError("quota", "Cuota agotada.", "Espera un poco.")
+        return super().generate(model, prompt, frames, plan, cancelled)
+
+
+def test_failed_flight_keeps_the_paid_segments(tmp_path: Path) -> None:
+    provider = FailsOnSecond()
+    provider.delay_s = 0.0
+    provider.fps = 2
+    service = VideoService(tmp_path, {"simulated": provider})
+    job = service.start(flight(requestId="vid-flight-002"), "ana")
+    deadline = time.monotonic() + 10
+    while service.get(job["id"], "ana").state in ("pending", "running"):
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+    failed = service.get(job["id"], "ana").as_dict()
+    assert failed["state"] == "failed" and failed["kind"] == "quota"
+    assert failed["segmentFiles"] == [f"/api/videos/jobs/{job['id']}/segments/1"]
+    assert "primer tramo" in failed["fix"]
+    assert service.file(job["id"], "ana", 1)[1] == "video/mp4"
+    with pytest.raises(VideoError):
+        service.file(job["id"], "ana")  # no hay vídeo final
+    assert [p.segment for p in provider.plans] == [1, 2]  # sin reintentos
+    assert all(p.mode == "flight" and p.segments == 2 for p in provider.plans)
+
+
+def test_flight_prompt_names_the_segment_and_the_trajectory() -> None:
+    from extrude.video_gen import compose_prompt
+
+    plan = VideoPlan("flight", 6, "16:9", trajectory="orbit", segments=3, segment=2)
+    text = compose_prompt("sin coches", plan)
+    assert "segment 2 of 3" in text and TRAJECTORIES["orbit"][1] in text
+    assert "User directions" in text and "sin coches" in text
+    assert MAX_FLIGHT_BYTES > 5 * 10 * 1024 * 1024
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"resolution": "240p"},
+        {"resolution": None},
+        {"audio": "music"},
+        {"references": [START] * 5},
+        {"references": "bad"},
+        {"references": [{"data": "invalid"}]},
+    ],
+)
+def test_fidelity_options_invalid_before_call(service: VideoService, extra: dict[str, Any]) -> None:
+    with pytest.raises(VideoError) as error:
+        service.start(request(**extra), None)
+    assert error.value.problem and error.value.fix
+    assert not service._jobs
+
+
+def test_references_follow_frames_and_resolution_is_per_request(
+    omni_api: tuple[str, Stub], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, stub = omni_api
+    provider = omni(base, monkeypatch)
+    monkeypatch.setenv("EXTRUDE_GEMINI_VIDEO_RESOLUTION", "1080p")
+    frames = [frame(), frame("end", TALL)]
+    from extrude.video_gen import parse_frames
+
+    body = request(endFrame=START, references=[START] * 4, resolution="360p")
+    plan = VideoService.plan(body, parse_frames(body))
+    provider.generate(MODEL, "Materiales originales", frames, plan, never)
+    sent = json.loads(stub.requests[0]["body"])
+    assert len(sent["input"]) == 7
+    assert [base64.b64decode(p["data"]) for p in sent["input"][:2]] == [WIDE, TALL]
+    assert all(base64.b64decode(p["data"]) == WIDE for p in sent["input"][2:6])
+    text = sent["input"][-1]["text"]
+    assert "Image 1 is the first frame" in text and "Image 2 is the last frame" in text
+    assert "Images 3 through 6" in text and "NOT frames" in text
+    assert sent["response_format"]["resolution"] == "360p"
+    assert provider.pricing()["resolution"] == "1080p"
+    assert provider.pricing()["usdPerSecondByResolution"]["360p"] == 0.023
+    default = VideoService.plan(request(), [frame()])
+    assert default.resolution == "1080p" and default.references == ()
+    assert len(stub.requests) == 1
+
+
+def test_flight_references_resolution_audio_and_idempotence(
+    omni_api: tuple[str, Stub], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    base, stub = omni_api
+    provider = omni(base, monkeypatch)
+    service = VideoService(tmp_path, {provider.id: provider})
+    body = request(
+        provider=provider.id,
+        frames=[START] * 3,
+        references=[START] * 4,
+        resolution="360p",
+        audio="silent",
+    )
+    job = service.start(body, None)
+    assert service.start(body, None)["id"] == job["id"]
+    deadline = time.monotonic() + 10
+    while service.get(job["id"], None).state in ("pending", "running"):
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    done = service.get(job["id"], None)
+    assert done.state == "done", done.as_dict()
+    assert done.plan.audio == "silent" and done.plan.resolution == "360p"
+    assert len(stub.requests) == 2
+    for sent in stub.requests:
+        payload = json.loads(sent["body"])
+        assert len(payload["input"]) == 7
+        assert payload["response_format"]["resolution"] == "360p"
+    assert len(parse(service.file(job["id"], None)[0]).tracks) == 1
+
+
+def test_strip_audio_preserves_video_samples_and_offsets() -> None:
+    from extrude.mp4_concat import boxes, child, make_box, need, raw, strip_audio
+
+    movie = parse(VIDEO)
+    # Copia una pista sintética como audio, después de mdat: no mueve ninguna muestra.
+    track = bytearray(raw(VIDEO, movie.traks[0]))
+    mdia = need(child(VIDEO, movie.traks[0], b"mdia"), "mdia")
+    hdlr = need(child(VIDEO, mdia, b"hdlr"), "hdlr")
+    offset = hdlr.body + 8 - movie.traks[0].start
+    track[offset : offset + 4] = b"soun"
+    original_moov = [raw(VIDEO, b) for b in boxes(VIDEO, movie.moov.body, movie.moov.end)]
+    # Conserva la posición de mdat sustituyendo el moov original por free.
+    free = make_box(b"free", bytes(movie.moov.end - movie.moov.start - 8))
+    mixed = (
+        VIDEO[: movie.moov.start]
+        + free
+        + VIDEO[movie.moov.end :]
+        + make_box(b"moov", *original_moov, bytes(track))
+    )
+    assert [t.handler for t in parse(mixed).tracks] == [b"vide", b"soun"]
+    silent = strip_audio(mixed)
+    parsed = parse(silent)
+    assert [t.handler for t in parsed.tracks] == [b"vide"]
+    assert parsed.tracks[0].chunks == movie.tracks[0].chunks
+    for offset, count, _ in movie.tracks[0].chunks:
+        size = sum(movie.tracks[0].sizes[:count])
+        assert silent[offset : offset + size] == VIDEO[offset : offset + size]
+    assert strip_audio(silent) == silent
+    assert strip_audio(VIDEO) == VIDEO
+    with pytest.raises(Mp4ConcatError):
+        strip_audio(VIDEO + make_box(b"moof"))

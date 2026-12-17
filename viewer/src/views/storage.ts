@@ -8,8 +8,9 @@
 import type { SceneView } from './viewState';
 
 const DB_NAME = 'extrude-viewer';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const VIEWS = 'views';
+export const VIDEOS = 'videos';
 export const IMAGES = 'images';
 export const IMAGES_BY_PROJECT = 'project';
 
@@ -29,6 +30,9 @@ export function openDatabase(): Promise<IDBDatabase> {
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(VIEWS)) db.createObjectStore(VIEWS, { keyPath: 'model' });
+      if (!db.objectStoreNames.contains(VIDEOS)) {
+        db.createObjectStore(VIDEOS, { keyPath: 'id' }).createIndex(IMAGES_BY_PROJECT, 'project');
+      }
       if (!db.objectStoreNames.contains(IMAGES)) {
         db.createObjectStore(IMAGES, { keyPath: 'id' }).createIndex(IMAGES_BY_PROJECT, 'project');
       }

@@ -7,6 +7,7 @@
  */
 import type { App } from '../app';
 import type { Captures } from '../library/captures';
+import { walkthroughFrames } from '../library/videos';
 import type { Vec3 } from '../state';
 import type { SceneView } from '../views/viewState';
 import { viewToState } from '../views/viewState';
@@ -70,18 +71,32 @@ function drawCover(
   ctx.restore();
 }
 
-function pickMime(): string {
+export function pickMime(): string {
   if (typeof MediaRecorder === 'undefined') {
     throw new Error('Tu navegador no admite grabación de vídeo (MediaRecorder).');
   }
-  for (const mime of ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']) {
+  for (const mime of [
+    'video/mp4;codecs=avc1.42E01E',
+    'video/mp4',
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm',
+  ]) {
     if (MediaRecorder.isTypeSupported(mime)) return mime;
   }
   return 'video/webm';
 }
 
-function nextTick(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/** Captura explícita después de dibujar; pausa el reloj del grabador durante el render. */
+export async function captureFrame(
+  recorder: MediaRecorder,
+  track: CanvasCaptureMediaStreamTrack,
+  frameMs: number,
+): Promise<void> {
+  if (recorder.state === 'paused') recorder.resume();
+  track.requestFrame();
+  await new Promise<void>((resolve) => setTimeout(resolve, frameMs));
+  if (recorder.state === 'recording') recorder.pause();
 }
 
 /**
@@ -102,14 +117,14 @@ export async function recordWalkthrough(
   const segmentS = options.segmentSeconds ?? 3.0;
   const holdS = options.holdRenderSeconds ?? 2.2;
   const showRenders = options.showRenders ?? true;
-  const frameMs = Math.round(1000 / fps);
+  const frameMs = 1000 / fps;
 
   // Cargar los últimos renders IA de cada vista seleccionada (si los hay)
   const renders = new Map<string, ImageBitmap>();
   if (showRenders) {
     for (const view of selectedViews) {
-      const ai = captures.library.images.find(
-        (img) => img.viewId === view.id && img.kind === 'ai' && !img.simulated,
+      const ai = walkthroughFrames(captures.library.images, [view.id]).find(
+        (img) => img.kind === 'ai',
       );
       if (!ai) continue;
       const blob = await captures.library.blob(ai.id);
@@ -130,7 +145,15 @@ export async function recordWalkthrough(
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('No se pudo crear el lienzo de grabación.');
 
-  const stream = canvas.captureStream(fps);
+  const stream = canvas.captureStream(0);
+  const track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+  if (!track || typeof track.requestFrame !== 'function') {
+    for (const item of stream.getTracks()) item.stop();
+    for (const bmp of renders.values()) bmp.close();
+    throw new Error(
+      'El navegador no admite captura manual de fotogramas. Usa un navegador con requestFrame.',
+    );
+  }
   const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 });
   const chunks: Blob[] = [];
   recorder.ondataavailable = (ev) => {
@@ -156,6 +179,7 @@ export async function recordWalkthrough(
   };
 
   recorder.start();
+  recorder.pause();
   try {
     for (let i = 0; i < selectedViews.length; i++) {
       const current = selectedViews[i]!;
@@ -178,7 +202,7 @@ export async function recordWalkthrough(
           drawCover(ctx, renderBmp, renderBmp.width, renderBmp.height, width, height, alpha);
           doneFrames++;
           options.onProgress?.(Math.min(1, doneFrames / totalFrames), `Parada: ${current.name}`);
-          await nextTick(frameMs);
+          await captureFrame(recorder, track, frameMs);
         }
       } else {
         const briefFrames = Math.round(0.4 * fps);
@@ -186,7 +210,7 @@ export async function recordWalkthrough(
           if (options.signal?.aborted) throw new Error('Grabación cancelada.');
           drawWebGLFrame();
           doneFrames++;
-          await nextTick(frameMs);
+          await captureFrame(recorder, track, frameMs);
         }
       }
 
@@ -222,7 +246,7 @@ export async function recordWalkthrough(
           Math.min(1, doneFrames / totalFrames),
           `Vuelo: ${current.name} → ${next.name}`,
         );
-        await nextTick(frameMs);
+        await captureFrame(recorder, track, frameMs);
       }
     }
     recorder.stop();
@@ -238,6 +262,7 @@ export async function recordWalkthrough(
     if (recorder.state !== 'inactive') recorder.stop();
     throw error;
   } finally {
+    for (const item of stream.getTracks()) item.stop();
     restoreHelpers();
     app.setState(previous, false);
     for (const bmp of renders.values()) bmp.close();

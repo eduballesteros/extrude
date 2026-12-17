@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import patch
 
 from extrude.local_env import find_env_file, load_env_file, parse_env
 
@@ -60,5 +61,7 @@ def test_found_from_a_subfolder_without_leaving_the_repository(tmp_path: Path) -
 def test_outside_a_repository_only_the_current_folder_counts(tmp_path: Path) -> None:
     (tmp_path / ".env").write_text("ANTHROPIC_API_KEY=k\n", encoding="utf-8")
     (tmp_path / "sub").mkdir()
-    assert find_env_file(tmp_path / "sub") is None
-    assert find_env_file(tmp_path) == (tmp_path / ".env").resolve()
+    # El basetemp puede estar dentro del repositorio: simular que no hay .git en los padres.
+    with patch.object(Path, "exists", return_value=False):
+        assert find_env_file(tmp_path / "sub") is None
+        assert find_env_file(tmp_path) == (tmp_path / ".env").resolve()

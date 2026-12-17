@@ -28,7 +28,41 @@ export interface ImageProviders {
   providers: ImageProviderInfo[];
   limits: { maxPromptChars: number; maxReferences: number; maxReferenceBytes: number };
   fidelityNote: string;
-  promptAssist: { available: boolean; reason: string | null; model: string };
+  promptAssist: {
+    available: boolean;
+    reason: string | null;
+    model: string;
+    /** Asistentes disponibles (servidores anteriores solo informan de Claude en la raíz). */
+    assistants?: PromptAssistant[];
+  };
+}
+
+export type PromptAssistantId = 'claude' | 'gemini';
+
+export interface PromptAssistant {
+  id: PromptAssistantId;
+  name: string;
+  vendor: string;
+  model: string;
+  available: boolean;
+  reason: string | null;
+}
+
+/** Asistentes de prompt que ofrece el servidor (Claude siempre, aunque sea un servidor antiguo). */
+export function promptAssistants(info: ImageProviders | null | undefined): PromptAssistant[] {
+  const assist = info?.promptAssist;
+  if (!assist) return [];
+  if (assist.assistants?.length) return assist.assistants;
+  return [
+    {
+      id: 'claude',
+      name: 'Claude',
+      vendor: 'Anthropic',
+      model: assist.model,
+      available: assist.available,
+      reason: assist.reason,
+    },
+  ];
 }
 
 export interface SizePlan {
@@ -174,9 +208,17 @@ export class ImageGenClient {
     return data.plans;
   }
 
-  /** Claude propone una redacción del prompt a partir de las capturas. No genera imágenes. */
-  async suggest(prompt: string, images: { data: string }[]): Promise<string> {
-    const data = await this.call<{ suggestion: string }>('/api/images/suggest', { prompt, images });
+  /** Claude o Gemini proponen una redacción del prompt a partir de las capturas. No genera imágenes. */
+  async suggest(
+    prompt: string,
+    images: { data: string }[],
+    assistant: PromptAssistantId = 'claude',
+  ): Promise<string> {
+    const data = await this.call<{ suggestion: string }>('/api/images/suggest', {
+      prompt,
+      images,
+      assistant,
+    });
     return data.suggestion;
   }
 

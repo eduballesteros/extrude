@@ -3,6 +3,7 @@
  * principal usan las mismas piezas (`imageItem`, `ImageViewer`) sobre la misma `ImageLibrary`:
  * no hay dos listas que puedan desincronizarse.
  */
+import { download } from '../export/download';
 import type { App } from '../app';
 import { exportPresentationSheet, type SheetItem } from '../export/sheet';
 import { edgeOverlayDataUrl } from '../library/bitmap';
@@ -27,10 +28,58 @@ export interface LibraryContext {
   generate(viewId?: string): void;
   /** Abre el flujo de generación fijando una imagen IA aprobada como referencia de estilo. */
   useAsStyle?(image: LibraryImage): void;
-  /** Abre el diálogo de vídeo (Google Veo o recorrido 3D → Render). */
+  /** Abre el diálogo de vídeo (Google Gemini Omni o recorrido 3D → Render). */
   video?(startImage?: LibraryImage): void;
   /** Abre el modo de edición selectiva con máscara 3D sobre un render IA aprobado. */
   editRegion?(image: LibraryImage): void;
+}
+
+/**
+ * Botón «Importar fotos» (con su selector de archivos oculto): añade fotos reales a la biblioteca
+ * y avisa de lo añadido y de los archivos rechazados. `onAdded` recibe las fotos nuevas.
+ */
+export function importPhotosButton(
+  ctx: { captures: Captures; app: App },
+  onAdded?: (images: LibraryImage[]) => void,
+  label = 'Importar fotos',
+): HTMLElement {
+  const input = h('input', {
+    type: 'file',
+    attrs: {
+      accept: 'image/jpeg,image/png,image/webp',
+      multiple: 'true',
+      hidden: 'true',
+      'aria-label': 'Elegir fotos reales para importar',
+    },
+  });
+  input.addEventListener('change', () => {
+    const files = [...(input.files ?? [])];
+    input.value = '';
+    if (files.length === 0) return;
+    ctx.captures
+      .importPhotos(files)
+      .then(({ added, problems }) => {
+        if (added.length > 0) {
+          ctx.app.notify(
+            `${added.length} ${added.length === 1 ? 'foto importada' : 'fotos importadas'} a la biblioteca.`,
+            'success',
+          );
+          onAdded?.(added);
+        }
+        if (problems.length > 0) ctx.app.notify(problems.join(' '), 'error');
+      })
+      .catch((error: unknown) => ctx.app.notify(message(error), 'error'));
+  });
+  const trigger = button({
+    label,
+    icon: 'upload',
+    variant: 'secondary',
+    size: 'sm',
+    title:
+      'Añade fotos reales (de dron, del solar o del entorno) para animarlas o volar entre ellas',
+    onClick: () => input.click(),
+  });
+  return h('span', { class: 'import-photos' }, trigger, input);
 }
 
 function message(error: unknown): string {
@@ -270,7 +319,13 @@ export function imageItem(
   if (!compact) {
     body.append(
       h('div', { class: 'lib-name', textContent: image.filename, title: 'Nombre del archivo' }),
-      h('div', { class: 'lib-origin', textContent: `Vista de origen: ${image.viewName}` }),
+      h('div', {
+        class: 'lib-origin',
+        textContent:
+          image.kind === 'photo'
+            ? `Foto importada: ${image.originalName ?? image.filename}`
+            : `Vista de origen: ${image.viewName}`,
+      }),
     );
     if (image.kind === 'ai') {
       body.append(
@@ -495,7 +550,7 @@ export class ImageViewer {
       ...(this.actions.ctx.video
         ? [
             button({
-              label: 'Animar (Veo)',
+              label: 'Animar (IA)',
               icon: 'play',
               variant: 'ghost',
               size: 'sm',
@@ -683,13 +738,16 @@ export class LibraryDialog {
   private readonly title = h('h2', { class: 'library-title' });
   private readonly summary = h('span', { class: 'library-summary' });
   private focusView: string | null = null;
+  private videoUrls: string[] = [];
 
   constructor(private readonly actions: LibraryActions) {
     const { ctx } = actions;
     const empty = confirmButton('Vaciar la biblioteca de este proyecto', () => {
       ctx.captures.library
         .removeAll()
-        .then((n) => ctx.app.notify(`${n} imágenes eliminadas de la biblioteca.`, 'info'))
+        .then((n) =>
+          ctx.app.notify(`Biblioteca vaciada: ${n} imágenes y sus vídeos eliminados.`, 'info'),
+        )
         .catch((error: unknown) => ctx.app.notify(message(error), 'error'));
     });
     this.element = h(
@@ -713,11 +771,12 @@ export class LibraryDialog {
                   icon: 'play',
                   variant: 'secondary',
                   size: 'sm',
-                  title: 'Crear vídeo con Google Veo o recorrido 3D → Render gratuito',
+                  title: 'Crear vídeo con Google Gemini Omni o recorrido 3D → Render gratuito',
                   onClick: () => actions.video(),
                 }),
               ]
             : []),
+          importPhotosButton(ctx),
           button({
             label: 'Lámina A3',
             icon: 'frame',
@@ -769,6 +828,7 @@ export class LibraryDialog {
       if (this.visible) this.render();
     };
     ctx.captures.library.on(refresh);
+    ctx.captures.library.videos.on(refresh);
     ctx.views.on(refresh);
   }
 
@@ -787,6 +847,9 @@ export class LibraryDialog {
 
   close(): void {
     this.element.hidden = true;
+    for (const video of this.body.querySelectorAll('video')) video.pause();
+    for (const url of this.videoUrls) URL.revokeObjectURL(url);
+    this.videoUrls = [];
   }
 
   private render(): void {
@@ -795,14 +858,51 @@ export class LibraryDialog {
     const project = library.project ?? '';
     this.title.textContent = `Biblioteca de vistas e imágenes${project ? ` · ${project}` : ''}`;
     const captures = library.images.filter((image) => image.kind === 'capture').length;
+    const photos = library.images.filter((image) => image.kind === 'photo').length;
     const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
     this.summary.textContent = [
       plural(ctx.views.views.length, 'vista', 'vistas'),
       plural(captures, 'captura', 'capturas'),
-      plural(library.images.length - captures, 'generada', 'generadas'),
+      plural(library.images.length - captures - photos, 'generada', 'generadas'),
+      ...(photos > 0 ? [plural(photos, 'foto real', 'fotos reales')] : []),
     ].join(' · ');
     const groups = library.groups(ctx.views.views);
+    for (const url of this.videoUrls) URL.revokeObjectURL(url);
+    this.videoUrls = [];
     this.body.replaceChildren();
+    const videos = h('section', { class: 'library-group' }, h('h3', { textContent: 'Vídeos' }));
+    if (library.videos.volatile)
+      videos.append(
+        h('p', { textContent: 'No se pudieron guardar vídeos. Descárgalos antes de cerrar.' }),
+      );
+    for (const video of library.videos.videos) {
+      const url = URL.createObjectURL(video.blob);
+      this.videoUrls.push(url);
+      videos.append(
+        h(
+          'article',
+          {},
+          h('p', {
+            textContent: `${video.filename} · ${video.description}${video.simulated ? ' · Prueba sin IA' : ''}`,
+          }),
+          h('video', { src: url, attrs: { controls: 'true', preload: 'metadata', width: '320' } }),
+          button({
+            label: 'Descargar',
+            variant: 'secondary',
+            size: 'sm',
+            onClick: () => download(video.blob, video.filename),
+          }),
+          confirmButton('Borrar vídeo', () => {
+            void library.videos
+              .remove(video.id)
+              .catch((error: unknown) => ctx.app.notify(message(error), 'error'));
+          }),
+        ),
+      );
+    }
+    if (library.videos.videos.length === 0)
+      videos.append(h('p', { class: 'library-note', textContent: 'Aún no hay vídeos guardados.' }));
+    this.body.append(videos);
     if (library.volatile) {
       this.body.append(
         h('p', {

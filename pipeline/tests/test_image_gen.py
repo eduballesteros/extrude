@@ -32,6 +32,7 @@ from extrude.image_gen import (
     image_info,
     openai_mask_png,
     parse_references,
+    prompt_assistants,
     suggest_prompt,
 )
 from extrude.server import create_server
@@ -118,10 +119,21 @@ def test_plans_say_what_is_native_and_what_is_not() -> None:
     hd = openai.plan("gpt-image-2", "hd", 16 / 9)
     assert (hd.width, hd.height) == (1920, 1088)  # múltiplos de 16
 
-    gemini = GeminiImageProvider().plan("gemini-3.1-flash-image-preview", "4k", 16 / 9)
+    gemini = GeminiImageProvider().plan("gemini-nano-banana-3", "4k", 16 / 9)
     assert gemini.params == {"aspectRatio": "16:9", "imageSize": "4K"} and gemini.width == 4096
-    odd = GeminiImageProvider().plan("gemini-3.1-flash-image-preview", "hd", 1.9)
+    odd = GeminiImageProvider().plan("gemini-nano-banana-3", "hd", 1.9)
     assert odd.params["aspectRatio"] == "16:9" and "más próxima" in odd.note
+
+
+def test_gemini_defaults_avoid_retired_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Por defecto, modelos vigentes; uno configurado a mano (aunque sea antiguo) va primero."""
+    monkeypatch.delenv("EXTRUDE_GEMINI_IMAGE_MODEL", raising=False)
+    assert GeminiImageProvider().models() == ["gemini-nano-banana-3", "gemini-3-pro-image"]
+    monkeypatch.setenv("EXTRUDE_GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image-preview")
+    assert GeminiImageProvider().models()[0] == "gemini-3.1-flash-image-preview"
+    monkeypatch.delenv("EXTRUDE_GEMINI_PROMPT_MODEL", raising=False)
+    gemini = next(a for a in prompt_assistants() if a["id"] == "gemini")
+    assert gemini["model"] == "gemini-3.8-flash"
 
 
 # --- Flujo HTTP completo con el proveedor simulado ---------------------------------------------
@@ -283,6 +295,16 @@ def provider_api() -> Iterator[tuple[str, Stub]]:
                 status, payload = 400, {"error": {"message": "size", "code": "invalid_size"}}
             elif "images/edits" in self.path:
                 status, payload = 200, {"created": 1, "data": [{"b64_json": image}]}
+            elif "generateContent" in self.path and stub.mode == "safety":
+                status = 200
+                payload = dict[str, Any](candidates=[{"finishReason": "SAFETY"}])
+            elif "generateContent" in self.path and stub.mode == "text":
+                parts_: list[dict[str, Any]] = [
+                    {"text": "pensando…", "thought": True},
+                    {"text": "  Prompt de Gemini.  "},
+                ]
+                status = 200
+                payload = dict[str, Any](candidates=[{"content": {"parts": parts_}}])
             elif "generateContent" in self.path:
                 parts: list[dict[str, Any]] = [{"text": "aquí tienes"}]
                 if stub.mode != "no_image":
@@ -350,7 +372,7 @@ def test_gemini_sends_reference_and_image_config(
     base, stub = provider_api
     monkeypatch.setenv("GEMINI_API_KEY", KEY)
     provider = GeminiImageProvider(url=base + "/v1beta/models/{model}:generateContent")
-    model = "gemini-3.1-flash-image-preview"
+    model = "gemini-nano-banana-3"
     plan = provider.plan(model, "4k", 16 / 9)
     out = provider.generate(model, "Luz de atardecer", [reference()], plan)
     assert image_info(out.data)[1:] == (48, 32)
@@ -422,7 +444,7 @@ def test_gemini_labels_base_render_and_mask(
     base, stub = provider_api
     monkeypatch.setenv("GEMINI_API_KEY", KEY)
     provider = GeminiImageProvider(url=base + "/v1beta/models/{model}:generateContent")
-    model = "gemini-3.1-flash-image-preview"
+    model = "gemini-nano-banana-3"
     plan = provider.plan(model, "standard", 16 / 9)
     provider.generate(model, "Cambia solo el cielo", masked_references(), plan)
     parts = json.loads(stub.requests[-1]["body"])["contents"][0]["parts"]
@@ -491,3 +513,42 @@ def test_claude_suggests_a_prompt_from_the_views(
     with pytest.raises(ImageError):
         suggest_prompt("x", [reference()], base_url=base)
     assert len(stub.requests) == before + 1
+
+
+def test_gemini_suggests_a_prompt_from_the_views(
+    provider_api: tuple[str, Stub], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, stub = provider_api
+    url = base + "/v1beta/models/{model}:generateContent"
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    with pytest.raises(ImageError) as missing:
+        suggest_prompt("x", [reference()], assistant="gemini", base_url=url)
+    assert missing.value.kind == "unavailable" and not stub.requests
+    assert [a["available"] for a in prompt_assistants() if a["id"] == "gemini"] == [False]
+
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    monkeypatch.delenv("EXTRUDE_GEMINI_PROMPT_MODEL", raising=False)
+    stub.mode = "text"
+    text = suggest_prompt("Ladrillo y árboles", [reference()], assistant="gemini", base_url=url)
+    assert text == "Prompt de Gemini."  # sin el razonamiento interno
+    sent = stub.requests[0]
+    assert sent["path"] == "/v1beta/models/gemini-3.8-flash:generateContent"
+    assert sent["headers"]["x-goog-api-key"] == KEY and KEY not in sent["body"].decode()
+    body = json.loads(sent["body"])
+    assert "visualización arquitectónica" in body["systemInstruction"]["parts"][0]["text"]
+    parts = body["contents"][0]["parts"]
+    assert parts[0]["inlineData"]["mimeType"] == "image/png"
+    assert "Ladrillo y árboles" in parts[-1]["text"]
+
+    stub.mode = "safety"
+    with pytest.raises(ImageError) as refused:
+        suggest_prompt("x", [reference()], assistant="gemini", base_url=url)
+    assert refused.value.kind == "refused"
+    stub.mode = "500"
+    before = len(stub.requests)
+    with pytest.raises(ImageError) as failed:
+        suggest_prompt("x", [reference()], assistant="gemini", base_url=url)
+    assert failed.value.kind == "provider" and len(stub.requests) == before + 1
+    with pytest.raises(ImageError) as unknown:
+        suggest_prompt("x", [reference()], assistant="otro")
+    assert unknown.value.kind == "invalid"

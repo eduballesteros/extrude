@@ -14,6 +14,8 @@ import {
   type ImageGenClient,
   type ImageProviderInfo,
   type ImageProviders,
+  type PromptAssistant,
+  promptAssistants,
   type ReferenceRole,
   type SizePlan,
   type Target,
@@ -143,6 +145,8 @@ export class GenerateDialog {
   private planError: string | null = null;
   private planToken = 0;
   private suggestion: string | null = null;
+  /** Quién propuso la sugerencia visible (o la está preparando). */
+  private suggestionBy: PromptAssistant | null = null;
   /** Categoría de frases opcionales visible (se recuerda mientras el visor esté abierto). */
   private category = SUGGESTION_CATEGORIES[0]!.id;
   private suggesting = false;
@@ -609,20 +613,22 @@ export class GenerateDialog {
     return this.perView && this.selected.length > 1;
   }
 
-  private async suggest(): Promise<void> {
+  private async suggest(assistant: PromptAssistant): Promise<void> {
     if (this.suggesting) return;
     this.suggesting = true;
+    this.suggestionBy = assistant;
     this.error = null;
     this.render();
     try {
       const sources = await this.prepareSources();
-      // Claude ve las mismas capturas, la leyenda de capas y los hechos reales del proyecto 3D
+      // El asistente ve las mismas capturas, la leyenda de capas y los hechos reales del proyecto 3D
       const context = this.includeLegend
         ? [this.sceneContext(), this.legend()].filter((p): p is string => Boolean(p)).join('\n\n')
         : '';
       this.suggestion = await this.client.suggest(
         context ? `${this.prompt.trim()}\n\n${context}`.trim() : this.prompt,
         sources.map((source) => ({ data: source.sent.data })),
+        assistant.id,
       );
     } catch (error) {
       this.error = message(error);
@@ -920,31 +926,35 @@ export class GenerateDialog {
       this.touched();
       syncCounter();
     });
-    const assist = this.info?.promptAssist;
-    const assistButton = button({
-      label: this.suggesting ? 'Claude está analizando las vistas…' : 'Mejorar con Claude',
-      icon: 'palette',
-      variant: 'secondary',
-      size: 'sm',
-      title: assist?.available
-        ? `Envía las vistas elegidas y tu borrador a Anthropic (${assist.model}) para proponer un prompt. No genera la imagen.`
-        : (assist?.reason ?? 'No disponible'),
-      onClick: () => void this.suggest(),
+    const assistButtons = promptAssistants(this.info).map((assist) => {
+      const busy = this.suggesting && this.suggestionBy?.id === assist.id;
+      const assistButton = button({
+        label: busy ? `${assist.name} está analizando las vistas…` : `Mejorar con ${assist.name}`,
+        icon: 'palette',
+        variant: 'secondary',
+        size: 'sm',
+        title: assist.available
+          ? `Envía las vistas elegidas y tu borrador a ${assist.vendor} (${assist.model}) para proponer un prompt. No genera la imagen.`
+          : (assist.reason ?? 'No disponible'),
+        onClick: () => void this.suggest(assist),
+      });
+      assistButton.disabled = !assist.available || this.suggesting || this.selected.length === 0;
+      return assistButton;
     });
-    assistButton.disabled = !assist?.available || this.suggesting || this.selected.length === 0;
+    const suggestedBy = this.suggestionBy?.name ?? 'la IA';
     let suggestionBox: HTMLElement | null = null;
     if (this.suggestion !== null) {
       const edit = h('textarea', {
         class: 'input generate-prompt',
         rows: 5,
         value: this.suggestion,
-        attrs: { 'aria-label': 'Sugerencia de Claude (editable)' },
+        attrs: { 'aria-label': `Sugerencia de ${suggestedBy} (editable)` },
       });
       edit.addEventListener('input', () => (this.suggestion = edit.value));
       suggestionBox = h(
         'div',
         { class: 'generate-suggestion' },
-        h('strong', { textContent: 'Sugerencia de Claude (puedes editarla)' }),
+        h('strong', { textContent: `Sugerencia de ${suggestedBy} (puedes editarla)` }),
         edit,
         h(
           'div',
@@ -1304,7 +1314,7 @@ export class GenerateDialog {
             textContent: `Priorizar fidelidad al proyecto (al inicio): «${FIDELITY_SENTENCE}»`,
           }),
         ),
-        h('div', { class: 'mat-row-actions' }, assistButton),
+        h('div', { class: 'mat-row-actions' }, ...assistButtons),
         suggestionBox,
       ),
       this.step(

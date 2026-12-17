@@ -1,11 +1,25 @@
 /**
- * Cliente de generación de vídeo arquitectónico (`/api/videos/*` — Google Veo).
+ * Cliente de generación de vídeo arquitectónico (`/api/videos/*` — Google Gemini Omni).
  * Mismo patrón que `ImageGenClient`: claves solo en el servidor, idempotencia por `requestId`
  * y sin reintentos automáticos en llamadas facturables.
  */
 
-export type VideoDuration = 4 | 6 | 8;
+export type VideoDuration = 4 | 6 | 8 | 10;
 export type VideoAspect = '16:9' | '9:16';
+export type VideoMode = 'animate' | 'transition' | 'flight';
+
+export interface VideoTrajectory {
+  id: string;
+  label: string;
+}
+
+export interface VideoPricing {
+  /** Resolución que pide el servidor (`prueba` en el simulado). */
+  resolution: string;
+  /** Precio orientativo por segundo de vídeo en USD (0 si no factura). */
+  usdPerSecond: number;
+  usdPerSecondByResolution?: Record<string, number>;
+}
 
 export interface VideoProviderInfo {
   id: string;
@@ -14,6 +28,7 @@ export interface VideoProviderInfo {
   simulated: boolean;
   available: boolean;
   reason: string | null;
+  pricing?: VideoPricing;
 }
 
 export interface VideoProviders {
@@ -26,9 +41,23 @@ export interface VideoProviders {
   };
   durations: VideoDuration[];
   defaultDuration: VideoDuration;
-  transitionDuration: VideoDuration;
   aspectRatios: VideoAspect[];
+  trajectories?: VideoTrajectory[];
   fidelityNote: string;
+}
+
+/** Coste orientativo (USD) de `seconds` de vídeo con un proveedor; null si no se conoce. */
+export function estimateCost(
+  provider: VideoProviderInfo | undefined,
+  seconds: number,
+  resolution?: string,
+): number | null {
+  const rate = provider?.simulated
+    ? 0
+    : resolution
+      ? provider?.pricing?.usdPerSecondByResolution?.[resolution]
+      : provider?.pricing?.usdPerSecond;
+  return typeof rate === 'number' ? Math.round(rate * seconds * 100) / 100 : null;
 }
 
 export interface VideoResult {
@@ -40,6 +69,9 @@ export interface VideoResult {
   model: string;
   file: string;
   simulated: boolean;
+  /** Vuelo: false si los tramos no se pudieron unir (entonces `file` es el primero). */
+  joined?: boolean;
+  segmentFiles?: string[];
 }
 
 export interface VideoJob {
@@ -48,14 +80,23 @@ export interface VideoJob {
   provider: string;
   model: string;
   requested: {
-    mode: 'animate' | 'transition';
+    mode: VideoMode;
     durationSeconds: number;
     aspectRatio: string;
     note: string | null;
     frames: number;
+    trajectory?: string;
+    segments?: number;
+    totalSeconds?: number;
+    resolution?: string;
+    audio?: 'ambient' | 'silent';
+    references?: number;
   };
   status: string;
+  progress?: { segment: number; segments: number; completed: number };
   result?: VideoResult;
+  /** Vuelo fallido: tramos ya generados (y pagados) que se pueden descargar. */
+  segmentFiles?: string[];
   error?: string;
   fix?: string;
   kind?: string;
@@ -65,10 +106,18 @@ export interface VideoRequest {
   provider: string;
   model: string;
   prompt: string;
-  startFrame: { data: string };
+  /** Animar (solo inicial) o transición (inicial + final). */
+  startFrame?: { data: string };
   endFrame?: { data: string };
+  /** Vuelo de dron: de 2 a 6 fotogramas clave, en orden (un tramo por pareja). */
+  frames?: { data: string }[];
+  /** Duración de cada tramo en un vuelo. */
   durationSeconds: VideoDuration;
   aspectRatio?: VideoAspect;
+  trajectory?: string;
+  references?: { data: string }[];
+  resolution?: string;
+  audio?: 'ambient' | 'silent';
   requestId: string;
 }
 
@@ -78,6 +127,8 @@ export class VideoGenError extends Error {
     readonly fix = '',
     readonly kind = 'error',
     readonly definitive = true,
+    /** Tramos de un vuelo que sí se generaron (y se facturaron) antes del fallo. */
+    readonly segmentFiles: string[] = [],
   ) {
     super(message);
   }
@@ -156,6 +207,25 @@ export class VideoGenClient {
     return this.call<VideoProviders>('/api/videos/providers');
   }
 
+  /** Descarga un archivo del servidor (p. ej. un tramo de un vuelo). */
+  async file(path: string): Promise<Blob> {
+    let response: Response;
+    try {
+      response = await fetch(this.url(path));
+    } catch {
+      throw new VideoGenError(
+        'No se pudo descargar el archivo del servidor.',
+        'Reintenta.',
+        'network',
+        false,
+      );
+    }
+    if (!response.ok) {
+      throw new VideoGenError('El archivo ya no está en el servidor.', 'Vuelve a generarlo.');
+    }
+    return response.blob();
+  }
+
   async generate(
     request: VideoRequest,
     options: { signal?: AbortSignal; onJob?: (job: VideoJob) => void } = {},
@@ -184,6 +254,8 @@ export class VideoGenClient {
         job.error ?? 'La generación de vídeo falló.',
         job.fix ?? '',
         job.kind ?? 'failed',
+        true,
+        job.segmentFiles ?? [],
       );
     }
     let response: Response;
